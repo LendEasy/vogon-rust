@@ -42,7 +42,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config swig libspeex-dev libspeexdsp-dev
-          python -m pip install setuptools wheel
+          python -m pip install "setuptools<81" wheel   # webrtcvad 2.0.10 imports pkg_resources, gone in setuptools 81
           python -m pip install -e ./vogon-contract -e './voice-gateway[dev]' -r vogon-rust/requirements-runtime.txt
           cd speex-reference
           python setup.py build_ext --inplace
