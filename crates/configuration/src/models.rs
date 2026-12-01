@@ -14,6 +14,8 @@ pub struct GatewaySettings {
     pub deepgram_api_key: String,
     pub deepgram_stt_model: String,
     pub deepgram_tts_model: String,
+    pub rate_cards_path: String,
+    pub metering_log_path: String,
     pub cerebras_api_key: String,
     pub cerebras_model: String,
     pub openai_api_key: String,

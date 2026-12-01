@@ -42,6 +42,8 @@ pub struct Service {
     pub hooks: Arc<dyn Hooks>,
     pub transfers: Arc<vogon_escalation::Manager>,
     pub recordings: Arc<vogon_artifacts::store::Stores>,
+    /// The rate card and the one metering log (RATE_CARDS_PATH, METERING_LOG_PATH).
+    pub meter: Arc<vogon_metering::Meter>,
     pub(crate) calls: Arc<Semaphore>,
     pub(crate) handshakes: Arc<Semaphore>,
     registry: Mutex<HashSet<String>>,
@@ -156,6 +158,28 @@ impl Service {
             transfer_store,
         )
         .map_err(|e| Error::new(e.0))?;
+        // A missing or malformed rate card stops startup: calls must never be priced at a default.
+        let meter = Arc::new(
+            vogon_metering::Meter::open(
+                config.settings["rate_cards_path"].as_str().unwrap_or(""),
+                vogon_metering::log_path(
+                    config.settings["metering_log_path"].as_str().unwrap_or(""),
+                    config.settings["storage_base_path"]
+                        .as_str()
+                        .unwrap_or("./storage"),
+                ),
+            )
+            .map_err(|error| {
+                emit(
+                    Level::Error,
+                    "service",
+                    "rate_card_invalid",
+                    json!({"error": error.0}),
+                );
+                Error::new("invalid_rate_card")
+            })?,
+        );
+        transfers.set_meter(meter.clone());
         let recordings = vogon_artifacts::store::Stores::new(
             std::path::PathBuf::from(
                 config.settings["recordings_path"]
@@ -178,6 +202,7 @@ impl Service {
             artifact,
             hooks: Arc::new(NoHooks),
             transfers,
+            meter,
             registry: Mutex::new(HashSet::new()),
             count: watch::channel(0).0,
             stopping: watch::channel(false).0,
@@ -229,6 +254,8 @@ impl Service {
         tokio::time::timeout(self.config.shutdown_timeout, self.transfers.drain())
             .await
             .map_err(|_| Error::new("transfer_drain_timeout"))?;
+        // Every call has finalized: write what the metering log still has queued.
+        self.meter.log.flush();
         Ok(())
     }
     /// Number of owned upgraded/pending sockets; does not expose call identifiers.
@@ -524,6 +551,11 @@ impl Service {
             initial_frame: initial,
             stt_endpoint: self.config.stt_endpoint.clone(),
             tts_endpoint: self.config.tts_endpoint.clone(),
+            meter: Some(self.meter.call(
+                &record.call_id,
+                &record.tenant,
+                &vogon_metering::scope(&record.tenant, &record.route),
+            )),
         };
         let mut config = DriverConfig::new(StartCallRequest {
             call_id: record.call_id.clone(),

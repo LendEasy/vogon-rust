@@ -86,6 +86,7 @@ impl Server {
             http: self.http(),
             model: "fixture-judge".into(),
             timeout_ms: 1000,
+            usage: None,
         }
     }
     pub async fn received(&self, n: usize) {

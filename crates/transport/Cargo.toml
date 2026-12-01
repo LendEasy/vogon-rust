@@ -18,6 +18,8 @@ vogon-audio-runtime = { path = "../audio-runtime" }
 vogon-playback = { path = "../playback" }
 vogon-barge-in = { path = "../barge-in" }
 vogon-front = { path = "../front" }
+vogon-metering = { path = "../metering" }
+vogon-observability = { path = "../observability" }
 
 [dev-dependencies]
 futures-util = { version = "0.3", features = ["sink"] }

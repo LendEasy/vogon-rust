@@ -60,6 +60,7 @@ async fn real_heartbeat_thresholds_queue_during_api_wait_and_finalize_once() {
         initial_frame: None,
         stt_endpoint: String::new(),
         tts_endpoint: String::new(),
+        meter: None,
     };
     let clock = Clock::default();
     let config = Config::new(StartCallRequest {
@@ -148,6 +149,7 @@ async fn real_text_session_start_input_response_terminal_frame_and_close() {
         initial_frame: None,
         stt_endpoint: String::new(),
         tts_endpoint: String::new(),
+        meter: None,
     };
     let config = Config::new(StartCallRequest {
         call_id: "text".into(),

@@ -166,6 +166,26 @@ Labels never contain call IDs, tenant IDs, transcripts or provider bodies.
 Process aggregates are shared only for reporting; clocks, event sequences and
 speculative generations remain call-local.
 
+### Metering
+
+What each call spends at paid providers is written, one CloudEvents line per metered quantity,
+to one metering log ([metering crate](crates/metering/README.md)): STT seconds, TTS characters,
+the Twilio media stream, call legs, transfer agent legs and conference participants, the
+gateway's own Cerebras and Jev calls, and transfer line renders. Each line names the call, the
+customer (tenant), the provider, the interval and the cost, priced from the rate card.
+
+| setting | default | meaning |
+|---|---|---|
+| `RATE_CARDS_PATH` | empty: the card built into the binary | the rate card file. A missing or malformed card stops startup. |
+| `METERING_LOG_PATH` | `{STORAGE_BASE_PATH}/metering/metering.jsonl` | the one metering file |
+
+Point `METERING_LOG_PATH` at the same file as the Python turn service and post-call worker to get
+one log per host; each process appends whole lines with single `O_APPEND` writes, so they never
+interleave. Processes on different hosts each keep their own file in the same format, to ship to
+one collector. Writes happen on a background thread; graceful shutdown flushes it, and lines still
+queued when the process is killed are lost. A metering failure is logged as `metering_failed` and
+never affects the call or a Twilio callback's answer. The file is not rotated by the gateway.
+
 ### Log lines
 
 Every line the gateway writes to standard error comes from

@@ -5,12 +5,20 @@ use std::time::Duration;
 use vogon_barge_in::floor::{ClassifierRequest, ClassifierResult};
 /// Existing Cerebras OpenAI-compatible endpoint; this is not GPT Live.
 pub const ENDPOINT: &str = "https://api.cerebras.ai/v1/chat/completions";
+/// Receives one answered request's usage: (the model that answered, prompt tokens, cached prompt
+/// tokens, completion tokens). A per-call hook: the host meters what the call spent with it.
+pub type UsageHook = std::sync::Arc<dyn Fn(&str, u64, u64, u64) + Send + Sync>;
+
 /// Shared pooled client with independent front and judge models/deadlines.
 #[derive(Clone)]
 pub struct Client {
     pub http: Http,
     pub model: String,
     pub timeout_ms: u64,
+    /// Per-call usage hook (None on the shared client): called with the response's token
+    /// counts whenever an answer arrives, before its content is checked, since an unusable
+    /// answer is billed too. A request that times out returns no usage and is not reported.
+    pub usage: Option<UsageHook>,
 }
 impl Client {
     /// Execute a JSON-mode completion with no implicit retry. Invalid content is an error.
@@ -27,6 +35,16 @@ impl Client {
             .http
             .post(&body, Duration::from_millis(self.timeout_ms))
             .await?;
+        if let Some(hook) = &self.usage {
+            let usage = &raw["usage"];
+            let count = |value: &Value| value.as_u64().unwrap_or(0);
+            hook(
+                raw["model"].as_str().unwrap_or(""),
+                count(&usage["prompt_tokens"]),
+                count(&usage["prompt_tokens_details"]["cached_tokens"]),
+                count(&usage["completion_tokens"]),
+            );
+        }
         let message = raw["choices"][0]["message"]
             .as_object()
             .ok_or_else(|| Error::new("missing_completion_content"))?;

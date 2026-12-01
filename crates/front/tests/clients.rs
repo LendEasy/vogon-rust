@@ -459,3 +459,35 @@ async fn configured_exponential_retry_does_not_multiply_jev_outer_attempts() {
     );
     assert_eq!(s.requests.lock().await.len(), 3);
 }
+/// A per-call usage hook receives each answered completion's token counts, an unusable answer
+/// included (it is billed too); a request with no answer reports nothing.
+#[tokio::test]
+async fn cerebras_usage_reaches_the_calls_hook_for_every_answer() {
+    let usage = json!({"prompt_tokens":1500,"completion_tokens":30,"prompt_tokens_details":{"cached_tokens":1200}});
+    let s = Server::start(vec![
+        Reply::json(json!({"model":"qwen-3.8-27b","usage":usage,"choices":[{"message":{"content":"{\"say\":\"One moment.\"}"}}]})),
+        Reply::json(json!({"model":"qwen-3.8-27b","usage":usage,"choices":[{"message":{"content":"not json"}}]})),
+        Reply { status: 500, ..Reply::json(json!({})) },
+    ])
+    .await;
+    let seen = Arc::new(Mutex::new(vec![]));
+    let sink = seen.clone();
+    let mut client = s.judge();
+    client.usage = Some(Arc::new(
+        move |model: &str, input: u64, cached: u64, output: u64| {
+            sink.lock()
+                .unwrap()
+                .push((model.to_string(), input, cached, output))
+        },
+    ));
+    assert_eq!(
+        client.complete("s", "u", 1024, 0.3, None).await.unwrap(),
+        json!({"say":"One moment."})
+    );
+    assert!(client.complete("s", "u", 1024, 0.3, None).await.is_err());
+    assert!(client.complete("s", "u", 1024, 0.3, None).await.is_err());
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![("qwen-3.8-27b".to_string(), 1500, 1200, 30); 2]
+    );
+}

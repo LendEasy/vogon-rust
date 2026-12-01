@@ -17,6 +17,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 redis = { version = "0.32", features = ["tokio-rustls-comp", "connection-manager"] }
 uuid = { version = "1", features = ["v4"] }
 vogon-contracts = { path = "../contracts" }
+vogon-metering = { path = "../metering" }
 
 [dev-dependencies]
 axum = "0.8"

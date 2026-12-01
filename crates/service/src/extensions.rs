@@ -45,6 +45,8 @@ impl Hooks for CallHooks {
                 caller_sid: self.record.provider_call_id.clone(),
                 report_url: self.record.app_base_url.clone(),
                 report_token: self.record.app_auth_token.clone(),
+                tenant: self.record.tenant.clone(),
+                route: self.record.route.clone(),
             };
             self.transfers
                 .prepare(binding, order, self.voice.lock().await.clone())
@@ -59,6 +61,8 @@ impl Hooks for CallHooks {
                 caller_sid: self.record.provider_call_id.clone(),
                 report_url: self.record.app_base_url.clone(),
                 report_token: self.record.app_auth_token.clone(),
+                tenant: self.record.tenant.clone(),
+                route: self.record.route.clone(),
             };
             let target = order
                 .targets

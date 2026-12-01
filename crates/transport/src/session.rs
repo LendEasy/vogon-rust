@@ -69,6 +69,12 @@ pub struct Config {
     /// Startup/reconnect retry budgets; no active audio is replayed.
     pub stt_retry: vogon_resilience::Policy,
     pub tts_retry: vogon_resilience::Policy,
+    /// The call's meter: at close the session writes what the call used of the services it
+    /// drives (STT seconds, TTS characters, the media stream) to the metering log. None meters nothing.
+    pub meter: Option<vogon_metering::CallMeter>,
+    /// Per-call model-call totals (the barge judge, the front model's generation) whose clients
+    /// report into them; written as model-call events at close.
+    pub model_totals: Vec<Arc<vogon_metering::ModelTotals>>,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -91,6 +97,8 @@ impl Default for Config {
             name_hint: String::new(),
             stt_retry: vogon_resilience::Policy::once(),
             tts_retry: vogon_resilience::Policy::once(),
+            meter: None,
+            model_totals: Vec::new(),
         }
     }
 }
@@ -249,6 +257,44 @@ impl ListenerInput {
         }
     }
 }
+/// What the call used of the paid services this session drives, counted as it happens and
+/// written to the metering log at close. Counters live here, not in the provider clients,
+/// because a TTS reconnect replaces its client.
+struct Metered {
+    /// Wall clock when the session opened: the start of the call-wide usage interval.
+    opened_at: f64,
+    /// Deepgram STT (model, bytes per second of the streamed encoding); None for the alternative
+    /// listener, whose usage is not metered (as in the Python gateway).
+    stt: Option<(String, f64)>,
+    stt_bytes: std::sync::atomic::AtomicU64,
+    /// The TTS voice and the characters (Unicode scalar values) of every accepted request.
+    tts_voice: String,
+    tts_characters: std::sync::atomic::AtomicU64,
+    /// Twilio's media stream, wall clock: from its start event to close.
+    stream: std::sync::Mutex<(Option<f64>, Option<f64>)>,
+}
+impl Metered {
+    fn new(stt: Option<(String, f64)>, tts_voice: String) -> Self {
+        Self {
+            opened_at: vogon_metering::wall_clock(),
+            stt,
+            stt_bytes: Default::default(),
+            tts_voice,
+            tts_characters: Default::default(),
+            stream: std::sync::Mutex::new((None, None)),
+        }
+    }
+}
+/// Bytes per second of streamed audio: 8-bit companded encodings are one byte a sample.
+fn bytes_per_second(encoding: &str, sample_rate: u32) -> f64 {
+    let width = if matches!(encoding, "mulaw" | "alaw") {
+        1.0
+    } else {
+        2.0
+    };
+    f64::from(sample_rate.max(1)) * width
+}
+
 /// Shared operations; no task owns a strong reference while waiting for new input.
 struct Inner {
     config: Config,
@@ -268,6 +314,7 @@ struct Inner {
     observer: Option<Arc<dyn wire::Observer>>,
     decisions: mpsc::UnboundedSender<DecisionCompletion>,
     decision_tasks: Mutex<tokio::task::JoinSet<()>>,
+    metered: Metered,
 }
 /// Provider completion always carries its original token back to the owning controller.
 enum DecisionCompletion {
@@ -378,9 +425,24 @@ impl Session {
             None
         };
         let (mut stt, mut output, mut tts) = (None, None, None);
+        let mut metered = Metered::new(None, String::new());
         if config.mode != Mode::Text {
             let settings = settings.ok_or_else(|| Error::new("missing_speech_settings"))?;
             let phone = config.mode == Mode::Twilio;
+            let (listener, voice) = if phone {
+                (&settings.phone, &settings.phone_tts)
+            } else {
+                (&settings.browser, &settings.tts)
+            };
+            metered = Metered::new(
+                config.live.is_none().then(|| {
+                    (
+                        listener.model.clone(),
+                        bytes_per_second(&listener.encoding, listener.sample_rate),
+                    )
+                }),
+                voice.model.clone(),
+            );
             let open_stt = async {
                 let result = if let Some((live, key)) = &config.live {
                     let (client, events) = config
@@ -457,6 +519,7 @@ impl Session {
             observer,
             decisions,
             decision_tasks: Mutex::new(tokio::task::JoinSet::new()),
+            metered,
         });
         let mut tasks = vec![];
         if let Some(mut output) = output {
@@ -589,6 +652,12 @@ impl Session {
                         .or_else(|| message["streamSid"].as_str())
                         .ok_or_else(|| Error::new("missing_stream_sid"))?;
                     inner.state.lock().await.stream_sid = Some(sid.into());
+                    let mut stream = inner
+                        .metered
+                        .stream
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    stream.0.get_or_insert_with(vogon_metering::wall_clock);
                 }
                 Some("media") => {
                     let payload = message["media"]["payload"]
@@ -680,12 +749,14 @@ impl Session {
             let bytes: Vec<u8> = serde_json::from_value(value["stt"].clone())
                 .map_err(|_| Error::new("invalid_audio_result"))?;
             let duration = bytes.len() as f64 / 8.0;
+            let sent = bytes.len();
             inner
                 .stt
                 .as_ref()
                 .ok_or_else(|| Error::new("stt_closed"))?
                 .send_audio(bytes)
                 .await?;
+            inner.count_stt(sent);
             inner.state.lock().await.frame(
                 inner.clock.now(),
                 value["raw_rms"].as_i64().unwrap_or(0),
@@ -699,12 +770,15 @@ impl Session {
         } else {
             data
         };
+        let sent = bytes.len();
         inner
             .stt
             .as_ref()
             .ok_or_else(|| Error::new("stt_closed"))?
             .send_audio(bytes)
-            .await
+            .await?;
+        inner.count_stt(sent);
+        Ok(())
     }
     /// Return remote semantic judge results with the exact dispatch token.
     pub async fn classifier_result(
@@ -869,10 +943,85 @@ impl Session {
         if let Some(f) = &mut self.inner.state.lock().await.floor {
             f.close();
         }
-        if let Some(audio) = &self.inner.audio {
-            audio.close().await?;
-        }
+        let audio_result = match &self.inner.audio {
+            Some(audio) => audio.close().await,
+            None => Ok(()),
+        };
+        // What the call used, written after every provider is closed. A metering failure is
+        // logged as an error and never changes the close result.
+        self.inner.write_usage();
+        audio_result?;
         interrupt_result
+    }
+}
+impl Inner {
+    /// Bytes the STT socket acknowledged: what Deepgram bills (the alternative listener is not metered).
+    fn count_stt(&self, bytes: usize) {
+        if self.metered.stt.is_some() && matches!(self.stt, Some(ListenerInput::Flux(_))) {
+            self.metered
+                .stt_bytes
+                .fetch_add(bytes as u64, Ordering::Relaxed);
+        }
+    }
+    /// One TTS request the provider accepted, retries included: its characters as Python counts
+    /// them (Unicode code points, not bytes).
+    fn count_tts(&self, segments: &[String]) {
+        let characters: usize = segments.iter().map(|s| s.chars().count()).sum();
+        self.metered
+            .tts_characters
+            .fetch_add(characters as u64, Ordering::Relaxed);
+    }
+    /// Write the call's usage to the metering log: STT seconds and TTS characters over the call,
+    /// the model-call totals, and the media stream over its own window.
+    fn write_usage(&self) {
+        let Some(meter) = &self.config.meter else {
+            return;
+        };
+        let end = vogon_metering::wall_clock();
+        let start = self.metered.opened_at;
+        let mut results = Vec::new();
+        if let Some((model, rate)) = &self.metered.stt {
+            let seconds = self.metered.stt_bytes.load(Ordering::Relaxed) as f64 / rate;
+            results.push(meter.stt("deepgram", model, seconds, start, end));
+        }
+        if !self.metered.tts_voice.is_empty() {
+            let characters = self.metered.tts_characters.load(Ordering::Relaxed);
+            results.push(meter.tts("deepgram", &self.metered.tts_voice, characters, start, end));
+        }
+        for totals in &self.config.model_totals {
+            let usage = totals.snapshot();
+            if usage.calls > 0 {
+                results.push(meter.model(&usage, start, end));
+            }
+        }
+        let stream = {
+            let mut stream = self
+                .metered
+                .stream
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if stream.0.is_some() && stream.1.is_none() {
+                stream.1 = Some(end);
+            }
+            *stream
+        };
+        if let (Some(started), Some(ended)) = stream {
+            results.push(meter.telephony(
+                "twilio",
+                "media_stream_minute",
+                (ended - started).max(0.0),
+                started,
+                ended,
+            ));
+        }
+        for error in results.into_iter().filter_map(std::result::Result::err) {
+            vogon_observability::emit(
+                vogon_observability::Level::Error,
+                "transport",
+                "metering_failed",
+                json!({"call_id": meter.session_id, "error": error.0}),
+            );
+        }
     }
 }
 /// Release cancellation admission even when an interrupt future is dropped.

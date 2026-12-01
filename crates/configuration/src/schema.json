@@ -54,6 +54,18 @@
         "scalar": "str"
       }
     },
+    "rate_cards_path": {
+      "default": "",
+      "hint": {
+        "scalar": "str"
+      }
+    },
+    "metering_log_path": {
+      "default": "",
+      "hint": {
+        "scalar": "str"
+      }
+    },
     "cerebras_api_key": {
       "default": "",
       "hint": {

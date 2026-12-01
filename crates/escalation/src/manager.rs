@@ -39,6 +39,12 @@ pub struct Binding {
     pub caller_sid: String,
     pub report_url: String,
     pub report_token: String,
+    /// The customer billed for the transfer's usage and the call's route (its metrics scope is
+    /// `{tenant}/{route}`); absent in transfers persisted before metering, which read as "".
+    #[serde(default)]
+    pub tenant: String,
+    #[serde(default)]
+    pub route: String,
 }
 /// Persisted state survives the media socket and can be advanced on another worker.
 #[derive(Clone, Serialize, Deserialize)]
@@ -91,6 +97,8 @@ pub struct Manager {
     http: reqwest::Client,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     pub report_failures: AtomicU64,
+    /// The process meter, installed by the host: each persona render request is metered.
+    meter: std::sync::OnceLock<Arc<vogon_metering::Meter>>,
 }
 impl Manager {
     /// Create without dialing or making paid requests.
@@ -107,7 +115,40 @@ impl Manager {
             http,
             tasks: Mutex::new(vec![]),
             report_failures: AtomicU64::new(0),
+            meter: std::sync::OnceLock::new(),
         }))
+    }
+    /// Install the process meter (once; a second call is ignored).
+    pub fn set_meter(&self, meter: Arc<vogon_metering::Meter>) {
+        let _ = self.meter.set(meter);
+    }
+    /// The transfer's hold and agent-connect times (wall clock, 0 when not reached), for the
+    /// conference participants' metering; None when no transfer exists for the caller.
+    pub async fn conference_window(&self, sid: &str) -> Result<Option<(f64, f64)>> {
+        Ok(self.get(sid).await?.map(|s| (s.hold_at, s.connected_at)))
+    }
+    /// Meter one persona render request about to be sent: its characters, at this instant
+    /// (every request is billed, a retry included). A failure is logged, never raised.
+    fn meter_render(&self, binding: &Binding, voice: &str, text: &str) {
+        let Some(meter) = self.meter.get() else {
+            return;
+        };
+        let scope = vogon_metering::scope(&binding.tenant, &binding.route);
+        let now = vogon_metering::wall_clock();
+        if let Err(error) = meter.call(&binding.call_id, &binding.tenant, &scope).tts(
+            "deepgram",
+            voice,
+            text.chars().count() as u64,
+            now,
+            now,
+        ) {
+            vogon_observability::emit(
+                vogon_observability::Level::Error,
+                "escalation",
+                "metering_failed",
+                json!({"call_id": binding.call_id, "error": error.0}),
+            );
+        }
     }
     /// Own each background task until completion or explicit shutdown drain.
     fn spawn(&self, task: impl std::future::Future<Output = ()> + Send + 'static) {
@@ -800,6 +841,7 @@ impl Manager {
         for (line, text) in lines {
             let this = self.clone();
             let sid = s.binding.caller_sid.clone();
+            let binding = s.binding.clone();
             let voice = voice.clone();
             self.spawn(async move {
                 let mut rendered: Result<Vec<u8>> = this
@@ -813,6 +855,7 @@ impl Manager {
                             {
                                 return Err(Error("voice_unavailable"));
                             }
+                            this.meter_render(&binding, &voice, &text);
                             let mut response = this
                                 .http
                                 .post(&this.config.tts_endpoint)

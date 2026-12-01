@@ -55,6 +55,7 @@ async fn launch(url: &str, id: &str, mode: Mode) -> Call {
             .then(|| json!({"event":"start","streamSid":format!("MZ{id}")})),
         stt_endpoint: stt.url.clone(),
         tts_endpoint: tts.url.clone(),
+        meter: None,
     };
     let api = HttpTurnClient::new(HttpConfig {
         base_url: url.into(),

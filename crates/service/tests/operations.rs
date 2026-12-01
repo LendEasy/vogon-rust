@@ -226,6 +226,7 @@ async fn front_warm_failure_is_nonfatal_single_attempt_and_disabled_mode_is_sile
             .unwrap(),
             model: "fixture".into(),
             timeout_ms: 100,
+            usage: None,
         });
         let (a, b) = tokio::join!(service.startup(), service.startup());
         a.unwrap();

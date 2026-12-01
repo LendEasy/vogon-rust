@@ -28,6 +28,9 @@ or the live-call findings deferred during modules 11–13.
 - Recording retention is bounded, but sparse four-hour timelines can expand to
   roughly 460 MB per WAV. Concurrent blocking finalizers have no separate semaphore;
   production memory sizing and finalizer concurrency limits remain outstanding.
+- Metering does not cover model attempts that time out (no usage is returned), STT on the GPT
+  Live listener, or the GPU-hours of dedicated Fireworks deployments. The metering log is not
+  rotated, and events still queued when the process is killed are lost.
 - GPT Live acceptance is deferred. Legacy gated STT and alternate phone playback
   modes are not accepted by the default snapshot adapter.
 - Native audio builds currently support Linux without cross compilation.

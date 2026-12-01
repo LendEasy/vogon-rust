@@ -63,6 +63,7 @@ impl Clients {
                         .as_u64()
                         .unwrap_or(2500)
                         .max(200),
+                    usage: None,
                 }),
                 Some(judge::Client {
                     http,
@@ -71,6 +72,7 @@ impl Clients {
                         .as_u64()
                         .unwrap_or(700)
                         .max(50),
+                    usage: None,
                 }),
             )
         };

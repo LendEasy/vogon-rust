@@ -219,11 +219,71 @@ pub struct SessionFactory {
     pub initial_frame: Option<Value>,
     pub stt_endpoint: String,
     pub tts_endpoint: String,
+    /// The call's meter (None meters nothing): the session writes the call's speech and media
+    /// usage at close, and the gateway's own model calls are metered through per-call clients.
+    pub meter: Option<vogon_metering::CallMeter>,
 }
 impl SessionFactory {
     /// Standard endpoints; tests may override these with local WebSocket fixtures.
     pub fn endpoints() -> (String, String) {
         (STT_ENDPOINT.into(), TTS_ENDPOINT.into())
+    }
+    /// The call's own copies of the shared model clients, each reporting into the call's meter:
+    /// the barge judge's and the front model's Cerebras completions into totals written at close,
+    /// every Jev decision (the front model's move, the line detector) as its own event.
+    fn metered_clients(&self, config: &mut Config) -> Clients {
+        let mut clients = self.clients.clone();
+        let Some(meter) = self.meter.clone() else {
+            return clients;
+        };
+        for (client, tag) in [
+            (&mut clients.judge, "barge_judge"),
+            (&mut clients.front, "front_generate"),
+        ] {
+            if let Some(client) = client {
+                let totals = vogon_metering::ModelTotals::new("cerebras", &client.model, tag);
+                let sink = totals.clone();
+                client.usage = Some(Arc::new(
+                    move |model: &str, input: u64, cached: u64, output: u64| {
+                        sink.add(model, input, cached, output)
+                    },
+                ));
+                config.model_totals.push(totals);
+            }
+        }
+        if let Some(jev) = &mut clients.jev {
+            jev.tracer = Some(Arc::new(move |trace: vogon_front::jev::Trace| {
+                // A decision that failed for good returned no usage: no event.
+                let Some(result) = trace.result else { return };
+                let end = vogon_metering::wall_clock();
+                let usage = vogon_metering::ModelUsage {
+                    provider: "openrouter".into(),
+                    model: if result.model.is_empty() {
+                        trace.model.clone()
+                    } else {
+                        result.model.clone()
+                    },
+                    tag: trace.tag.clone(),
+                    calls: 1,
+                    input_tokens: result.input_tokens.max(0) as u64,
+                    cached_tokens: 0,
+                    output_tokens: result.output_tokens.max(0) as u64,
+                    reported_cost: Some(result.cost_usd),
+                };
+                if let Err(error) =
+                    meter.model(&usage, end - trace.latency_ms.max(0.0) / 1000.0, end)
+                {
+                    vogon_observability::emit(
+                        vogon_observability::Level::Error,
+                        "orchestration",
+                        "metering_failed",
+                        json!({"call_id": meter.session_id, "tag": trace.tag, "error": error.0}),
+                    );
+                }
+            }));
+        }
+        config.meter = self.meter.clone();
+        clients
     }
 }
 impl Factory for SessionFactory {
@@ -234,8 +294,9 @@ impl Factory for SessionFactory {
                 .map_err(|_| Error::new("invalid_call_snapshot"))?;
             let mut config = Config::from_snapshot(self.mode, &self.settings, &snapshot)
                 .map_err(transport_error)?;
-            config.judge = self.clients.judge.clone();
-            config.line_client = self.clients.jev.clone();
+            let clients = self.metered_clients(&mut config);
+            config.judge = clients.judge.clone();
+            config.line_client = clients.jev.clone();
             let sink = self
                 .sink
                 .lock()
@@ -267,7 +328,7 @@ impl Factory for SessionFactory {
             let source = if self.mode == Mode::Text {
                 None
             } else {
-                self.clients
+                clients
                     .source(
                         &self.settings,
                         self.artifact.clone(),
@@ -294,5 +355,138 @@ impl Factory for SessionFactory {
                 source,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod metering_tests {
+    use super::*;
+    use vogon_front::{
+        http::{Http, Key},
+        jev, judge,
+    };
+
+    fn http() -> Http {
+        Http::new(
+            "https://example.invalid/v1",
+            Key::new("fixture".into()).unwrap(),
+        )
+        .unwrap()
+    }
+    fn factory(meter: Option<vogon_metering::CallMeter>) -> SessionFactory {
+        let judge = |model: &str| judge::Client {
+            http: http(),
+            model: model.into(),
+            timeout_ms: 100,
+            usage: None,
+        };
+        SessionFactory {
+            settings: json!({}),
+            profile: json!({}),
+            mode: Mode::Twilio,
+            speech: None,
+            clients: Clients {
+                jev: Some(jev::Client {
+                    http: http(),
+                    model: "typesafe/jev".into(),
+                    timeout_ms: 100,
+                    tracer: None,
+                }),
+                front: Some(judge("qwen-3.8-27b")),
+                judge: Some(judge("gpt-oss-120b")),
+            },
+            artifact: None,
+            lender: String::new(),
+            seed: 1,
+            sink: Mutex::new(None),
+            initial_frame: None,
+            stt_endpoint: String::new(),
+            tts_endpoint: String::new(),
+            meter,
+        }
+    }
+    fn trace(result: Option<jev::DecisionResult>) -> jev::Trace {
+        jev::Trace {
+            tag: "front_move".into(),
+            state: json!({}),
+            questions: json!({}),
+            result,
+            error: None,
+            model: "typesafe/jev".into(),
+            latency_ms: 420.0,
+            attempts: 1,
+        }
+    }
+
+    /// The per-call clients report into the call's meter: the barge judge's and the front model's
+    /// Cerebras usage into totals the session writes at close, each Jev decision as its own event.
+    #[test]
+    fn the_calls_clients_report_their_usage_to_its_meter() {
+        let dir = std::env::temp_dir().join(format!(
+            "vogon-orchestration-metering-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let meter = Arc::new(vogon_metering::Meter::open("", dir.join("metering.jsonl")).unwrap());
+        let factory = factory(Some(meter.call("call-3", "acme", "acme/collections")));
+        let mut config = Config::default();
+        let clients = factory.metered_clients(&mut config);
+        assert!(config.meter.is_some());
+        assert!(
+            factory.clients.judge.as_ref().unwrap().usage.is_none(),
+            "the shared clients are untouched"
+        );
+        (clients.judge.as_ref().unwrap().usage.as_ref().unwrap())("gpt-oss-120b", 700, 0, 120);
+        (clients.judge.as_ref().unwrap().usage.as_ref().unwrap())("gpt-oss-120b", 700, 0, 120);
+        (clients.front.as_ref().unwrap().usage.as_ref().unwrap())("", 1500, 1200, 30);
+        let totals: Vec<_> = config.model_totals.iter().map(|t| t.snapshot()).collect();
+        assert_eq!(
+            totals
+                .iter()
+                .map(|t| (t.tag.as_str(), t.calls, t.input_tokens))
+                .collect::<Vec<_>>(),
+            [("barge_judge", 2, 1400), ("front_generate", 1, 1500)]
+        );
+        assert_eq!(
+            totals[1].model, "qwen-3.8-27b",
+            "an answer naming no model keeps the configured one"
+        );
+        let tracer = clients.jev.as_ref().unwrap().tracer.clone().unwrap();
+        tracer(trace(Some(jev::DecisionResult {
+            answers: Default::default(),
+            latency_ms: 420.0,
+            input_tokens: 900,
+            output_tokens: 12,
+            cost_usd: 0.00031,
+            model: "typesafe/jev".into(),
+            request_id: "r".into(),
+        })));
+        tracer(trace(None)); // failed for good: no usage, no event
+        meter.log.flush();
+        let events = vogon_metering::log::read(meter.log.path());
+        assert_eq!(events.len(), 1);
+        let data = &events[0]["data"];
+        assert_eq!(
+            (
+                data["provider"].as_str(),
+                data["task"].as_str(),
+                data["pricing"].as_str()
+            ),
+            (Some("openrouter"), Some("front_move"), Some("api"))
+        );
+        assert_eq!(
+            (data["session_id"].as_str(), data["duration_ms"].as_i64()),
+            (Some("call-3"), Some(420))
+        );
+        assert_eq!(data["cost_usd"].as_f64(), Some(0.00031));
+    }
+
+    #[test]
+    fn a_factory_without_a_meter_hands_out_the_shared_clients() {
+        let factory = factory(None);
+        let mut config = Config::default();
+        let clients = factory.metered_clients(&mut config);
+        assert!(config.meter.is_none() && config.model_totals.is_empty());
+        assert!(clients.judge.unwrap().usage.is_none() && clients.jev.unwrap().tracer.is_none());
     }
 }

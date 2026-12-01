@@ -228,6 +228,42 @@ async fn phone_host_resolves_sid_feeds_initial_start_and_streams_media_both_dire
         .unwrap();
     assert_eq!(&wav[..4], b"RIFF");
     assert!(wav.len() > 44);
+    // What the call used is in the metering log under its id and customer (written at close and
+    // flushed by shutdown): the five 160-byte frames STT acknowledged, the line spoken in the
+    // call's persona voice, and the media stream from its start event to close.
+    let metered: std::collections::BTreeMap<String, serde_json::Value> =
+        vogon_metering::log::read(&metering_log())
+            .into_iter()
+            .filter(|e| e["data"]["session_id"] == "phone")
+            .map(|e| {
+                (
+                    e["data"]["service"].as_str().unwrap().to_string(),
+                    e["data"].clone(),
+                )
+            })
+            .collect();
+    assert_eq!(
+        metered.keys().cloned().collect::<Vec<_>>(),
+        ["stt", "telephony", "tts"]
+    );
+    for data in metered.values() {
+        assert_eq!(
+            (data["customer_id"].as_str(), data["workflow_id"].as_str()),
+            (Some("acme"), Some("acme"))
+        );
+    }
+    assert_eq!(metered["stt"]["quantity"].as_f64(), Some(0.1));
+    assert_eq!(
+        (
+            metered["tts"]["item"].as_str(),
+            metered["tts"]["quantity"].as_u64()
+        ),
+        (
+            Some("aura-2-thalia-en"),
+            Some("Hello back.".chars().count() as u64)
+        )
+    );
+    assert_eq!(metered["telephony"]["item"], "media_stream_minute");
     let events = gateway
         .service
         .recordings

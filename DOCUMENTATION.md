@@ -24,7 +24,9 @@ documents module 10, its source/type responsibilities, ASCII lifecycle diagrams,
 configuration and compatibility decisions. The [transfer](crates/escalation/README.md)
 and [artifact](crates/artifacts/README.md) guides describe modules 11–12.
 [OPERATIONS.md](OPERATIONS.md) covers module 13, dependency retries, native
-readiness, metrics, shutdown, packaging and outstanding deployment acceptance.
+readiness, metrics, metering, shutdown, packaging and outstanding deployment acceptance.
+The [metering guide](crates/metering/README.md) documents the rate card, the event format and
+every metered quantity.
 
 ## Build browsable API documentation
 

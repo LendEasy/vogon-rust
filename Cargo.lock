@@ -2547,6 +2547,7 @@ dependencies = [
  "tokio",
  "uuid",
  "vogon-contracts",
+ "vogon-metering",
  "vogon-observability",
  "vogon-redis",
  "vogon-resilience",
@@ -2583,6 +2584,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vogon-metering"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "uuid",
+ "vogon-observability",
+]
+
+[[package]]
 name = "vogon-observability"
 version = "0.1.0"
 dependencies = [
@@ -2604,6 +2616,7 @@ dependencies = [
  "vogon-configuration",
  "vogon-contracts",
  "vogon-front",
+ "vogon-metering",
  "vogon-observability",
  "vogon-playback",
  "vogon-resilience",
@@ -2670,6 +2683,7 @@ dependencies = [
  "vogon-contracts",
  "vogon-escalation",
  "vogon-front",
+ "vogon-metering",
  "vogon-observability",
  "vogon-orchestration",
  "vogon-redis",
@@ -2711,6 +2725,8 @@ dependencies = [
  "vogon-clocks",
  "vogon-configuration",
  "vogon-front",
+ "vogon-metering",
+ "vogon-observability",
  "vogon-playback",
  "vogon-resilience",
  "vogon-speech-providers",

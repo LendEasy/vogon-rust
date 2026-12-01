@@ -119,6 +119,9 @@ impl Inner {
                 vec![response.text.clone()]
             };
             let mut output = tts.stream_segments(segments.clone()).await;
+            if output.is_ok() {
+                self.count_tts(&segments);
+            }
             if phone && output.is_err() {
                 time::sleep(Duration::from_millis(200)).await;
                 if self.writer.epoch() != epoch {
@@ -128,7 +131,10 @@ impl Inner {
                     if self.writer.epoch() != epoch {
                         return Err(Error::new("playback_cancelled"));
                     }
-                    output = tts.stream_segments(segments).await;
+                    output = tts.stream_segments(segments.clone()).await;
+                    if output.is_ok() {
+                        self.count_tts(&segments);
+                    }
                     attempt = 1;
                 }
             }
@@ -276,7 +282,10 @@ impl Inner {
             let mut retry_plan =
                 SentenceStream::new(retry_text, response.audio_id.clone(), self.config.lead_ms);
             match provider.stream_segments(retry_plan.sentences.clone()).await {
-                Ok(next) => output = next,
+                Ok(next) => {
+                    self.count_tts(&retry_plan.sentences);
+                    output = next
+                }
                 Err(error) => {
                     plan = retry_plan;
                     break Err(error);

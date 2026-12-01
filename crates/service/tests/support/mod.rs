@@ -78,9 +78,16 @@ impl Gateway {
         r.json().await.unwrap()
     }
 }
+/// This test process's metering log: never the repository's ./storage.
+pub fn metering_log() -> std::path::PathBuf {
+    std::env::temp_dir()
+        .join(format!("vogon-service-tests-{}", std::process::id()))
+        .join("metering.jsonl")
+}
 pub fn config() -> Config {
     Config::resolve(
-        &json!({"FRONT_MODEL_ENABLED":"false","DEEPGRAM_API_KEY":"local-test","RECORDING_ENABLED":"false"}),
+        &json!({"FRONT_MODEL_ENABLED":"false","DEEPGRAM_API_KEY":"local-test","RECORDING_ENABLED":"false",
+                "METERING_LOG_PATH": metering_log().display().to_string()}),
         &json!({}),
     )
     .unwrap()

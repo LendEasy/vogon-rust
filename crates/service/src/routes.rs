@@ -16,6 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
+use vogon_observability::{Level, emit};
 
 /// Stable public errors never contain provider bodies, credentials or internal URLs.
 pub struct Failure(pub StatusCode, pub &'static str);
@@ -391,7 +392,134 @@ async fn status(
     {
         s.relay(&r, state).await;
     }
+    if get("CallStatus") == "completed" {
+        meter_call_leg(&s, &r, get("Direction"), get("CallDuration"));
+    }
     Ok(Json(json!({"ok":true})))
+}
+/// Twilio's own duration of a completed leg (`CallDuration`, whole seconds): what it bills.
+fn billed_seconds(call_id: &str, value: &str) -> f64 {
+    match value.trim().parse::<f64>() {
+        Ok(seconds) if seconds.is_finite() && seconds >= 0.0 => seconds,
+        _ => {
+            if !value.is_empty() {
+                emit(
+                    Level::Error,
+                    "service",
+                    "unreadable_call_duration",
+                    json!({"call_id": call_id, "value": value}),
+                );
+            }
+            0.0
+        }
+    }
+}
+fn log_metering(
+    call_id: &str,
+    result: std::result::Result<vogon_metering::Price, vogon_metering::MeteringEventError>,
+) {
+    if let Err(error) = result {
+        emit(
+            Level::Error,
+            "service",
+            "metering_failed",
+            json!({"call_id": call_id, "error": error.0}),
+        );
+    }
+}
+/// The call's own phone leg from Twilio's completed status: outbound when we dialled
+/// (`Direction` outbound-*), else an inbound local-number leg. It ended as the status arrived
+/// and began `CallDuration` seconds before. The media stream is metered by the session. A
+/// metering failure is logged and never changes the callback's answer: a 5xx would make
+/// Twilio retry it and meter the leg twice.
+fn meter_call_leg(s: &Service, r: &Record, direction: &str, duration: &str) {
+    let item = if direction.starts_with("outbound") {
+        "outbound_minute"
+    } else {
+        "inbound_local_minute"
+    };
+    let seconds = billed_seconds(&r.call_id, duration);
+    let end = vogon_metering::wall_clock();
+    let meter = s.meter.call(
+        &r.call_id,
+        &r.tenant,
+        &vogon_metering::scope(&r.tenant, &r.route),
+    );
+    log_metering(
+        &r.call_id,
+        meter.telephony("twilio", item, seconds, end - seconds, end),
+    );
+}
+/// A warm-transfer agent leg that completed: its own outbound minutes (Twilio's `CallDuration`)
+/// and, when it connected, the conference participant-minutes of both sides. The conference
+/// sends no join/leave callbacks, so those come from the transfer's times: the caller from hold
+/// to now, the agent from connection to now. Failures are logged, never answered as errors.
+async fn meter_agent_leg(s: &Service, caller_sid: &str, duration: &str) {
+    let record = match s.store.lookup(true, caller_sid.into()).await {
+        Ok(Some(record)) => record,
+        Ok(None) => {
+            emit(
+                Level::Error,
+                "service",
+                "agent_leg_unmetered",
+                json!({"reason": "unknown caller call", "caller_sid": caller_sid}),
+            );
+            return;
+        }
+        Err(_) => {
+            emit(
+                Level::Error,
+                "service",
+                "agent_leg_unmetered",
+                json!({"reason": "session store unavailable", "caller_sid": caller_sid}),
+            );
+            return;
+        }
+    };
+    let meter = s.meter.call(
+        &record.call_id,
+        &record.tenant,
+        &vogon_metering::scope(&record.tenant, &record.route),
+    );
+    let now = vogon_metering::wall_clock();
+    let seconds = billed_seconds(&record.call_id, duration);
+    log_metering(
+        &record.call_id,
+        meter.telephony("twilio", "outbound_minute", seconds, now - seconds, now),
+    );
+    match s.transfers.conference_window(caller_sid).await {
+        Ok(Some((hold_at, connected_at))) if connected_at > 0.0 => {
+            if hold_at > 0.0 {
+                log_metering(
+                    &record.call_id,
+                    meter.telephony(
+                        "twilio",
+                        "conference_participant_minute",
+                        (now - hold_at).max(0.0),
+                        hold_at,
+                        now,
+                    ),
+                );
+            }
+            log_metering(
+                &record.call_id,
+                meter.telephony(
+                    "twilio",
+                    "conference_participant_minute",
+                    (now - connected_at).max(0.0),
+                    connected_at,
+                    now,
+                ),
+            );
+        }
+        Ok(_) => {}
+        Err(_) => emit(
+            Level::Error,
+            "service",
+            "agent_leg_unmetered",
+            json!({"reason": "transfer store unavailable", "call_id": record.call_id}),
+        ),
+    }
 }
 /// Register browser/text ownership before upgrading so shutdown includes the handshake.
 async fn ws_call(
@@ -558,11 +686,29 @@ async fn escalation(
     let failure = |_: vogon_escalation::Error| {
         Failure(StatusCode::SERVICE_UNAVAILABLE, "transfer callback failed")
     };
-    let xml=match kind {
-        "whisper"=>s.transfers.whisper(id,leg,attempt).await.map_err(failure)?,
-        "agent-keypress"=>s.transfers.keypress(id,leg,attempt,get("Digits")).await.map_err(failure)?,
-        "agent-status"=>return Ok(Json(json!({"status":if s.transfers.status(id,leg,attempt,get("CallStatus")).await.map_err(failure)?{"ok"}else{"ignored"}})).into_response()),
-        _=>return Err(Failure(StatusCode::NOT_FOUND,"not found")),
+    let xml = match kind {
+        "whisper" => s
+            .transfers
+            .whisper(id, leg, attempt)
+            .await
+            .map_err(failure)?,
+        "agent-keypress" => s
+            .transfers
+            .keypress(id, leg, attempt, get("Digits"))
+            .await
+            .map_err(failure)?,
+        "agent-status" => {
+            let handled = s
+                .transfers
+                .status(id, leg, attempt, get("CallStatus"))
+                .await
+                .map_err(failure)?;
+            if get("CallStatus") == "completed" {
+                meter_agent_leg(&s, id, get("CallDuration")).await;
+            }
+            return Ok(Json(json!({"status":if handled {"ok"} else {"ignored"}})).into_response());
+        }
+        _ => return Err(Failure(StatusCode::NOT_FOUND, "not found")),
     };
     Ok(([("content-type", "application/xml")], xml).into_response())
 }

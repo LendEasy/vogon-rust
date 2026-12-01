@@ -116,6 +116,8 @@ impl Fixture {
             caller_sid: sid.into(),
             report_url: format!("{}/turn/v1", self.manager.config.public_base),
             report_token: "app-token".into(),
+            tenant: "acme".into(),
+            route: String::new(),
         }
     }
     async fn start(&self, sid: &str, n: usize) -> &'static str {
@@ -482,4 +484,85 @@ async fn cancelling_shutdown_drain_aborts_report_retry_sleep() {
     let count = f.seen.facts.lock().unwrap().len();
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(f.seen.facts.lock().unwrap().len(), count);
+}
+
+/// Every persona render request sent is metered as text-to-speech characters of the call, with
+/// its customer and metrics scope; none is sent (or metered) without a voice and a key.
+#[tokio::test]
+async fn persona_render_requests_are_metered_as_the_calls_speech() {
+    let mut f = Fixture::new().await;
+    let mut config = f.manager.config.clone();
+    config.tts_key = "local".into();
+    f.manager = Manager::new(config, Store::default()).unwrap();
+    let dir =
+        std::env::temp_dir().join(format!("vogon-escalation-metering-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let meter = Arc::new(vogon_metering::Meter::open("", dir.join("metering.jsonl")).unwrap());
+    f.manager.set_meter(meter.clone());
+    let mut binding = f.binding("CAcaller");
+    binding.route = "collections".into();
+    assert_eq!(
+        f.manager
+            .execute(binding, order(1), "aura-2-thalia-en".into())
+            .await
+            .unwrap(),
+        "initiated"
+    );
+    f.manager.drain().await;
+    meter.log.flush();
+    let events = vogon_metering::log::read(meter.log.path());
+    // hold, whisper, voicemail and callback: four lines, each one request
+    assert_eq!(events.len(), 4);
+    for event in &events {
+        let data = &event["data"];
+        assert_eq!(
+            (data["service"].as_str(), data["item"].as_str()),
+            (Some("tts"), Some("aura-2-thalia-en"))
+        );
+        assert_eq!(
+            (
+                data["session_id"].as_str(),
+                data["customer_id"].as_str(),
+                data["workflow_id"].as_str()
+            ),
+            (Some("CAcaller"), Some("acme"), Some("acme/collections"))
+        );
+        assert!(data["quantity"].as_u64().unwrap() > 0);
+    }
+    let whisper = format!("Summary & details {}", vogon_escalation::twiml::PROMPT);
+    assert!(
+        events
+            .iter()
+            .any(|e| e["data"]["quantity"] == whisper.chars().count() as u64)
+    );
+
+    // no key: nothing is sent and nothing metered
+    let f = Fixture::new().await;
+    f.manager.set_meter(meter.clone());
+    f.manager
+        .execute(f.binding("CAother"), order(1), "aura-2-thalia-en".into())
+        .await
+        .unwrap();
+    f.manager.drain().await;
+    meter.log.flush();
+    assert_eq!(vogon_metering::log::read(meter.log.path()).len(), 4);
+}
+
+/// The conference participants are metered from the transfer's hold and connect times.
+#[tokio::test]
+async fn the_conference_window_is_read_from_the_transfer() {
+    let f = Fixture::new().await;
+    assert_eq!(f.manager.conference_window("CAcaller").await.unwrap(), None);
+    f.start("CAcaller", 1).await;
+    f.manager
+        .keypress("CAcaller", "CAagent1", 0, "1")
+        .await
+        .unwrap();
+    let (hold_at, connected_at) = f
+        .manager
+        .conference_window("CAcaller")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(hold_at > 0.0 && connected_at >= hold_at);
 }
