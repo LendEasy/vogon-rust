@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: LendEasy/vogon
-          ref: 68d59571a9424800632e8b3f445d979fb388efde
+          ref: e0b830fa0d469a89183315791763762efd50404a
           path: voice-gateway
       - uses: actions/checkout@v4
         with:

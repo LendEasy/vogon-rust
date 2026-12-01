@@ -108,7 +108,8 @@ class FloorOracle:
         d['ambience'] = d['ambience'] is not None
         return d
 
-    def executor(self, executor, fn, text, heard, unheard, agent_line, attempts):
+    def executor(self, executor, fn, text, heard, unheard, agent_line, attempts, on_usage=None):
+        # on_usage: the gateway's metering hook for the judge's tokens; not floor behavior, ignored here
         assert fn is fc.classify_floor
         f = asyncio.get_running_loop().create_future()
         self.providers.append(f)
