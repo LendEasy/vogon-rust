@@ -497,7 +497,7 @@ async fn persona_render_requests_are_metered_as_the_calls_speech() {
     let dir =
         std::env::temp_dir().join(format!("vogon-escalation-metering-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let meter = Arc::new(vogon_metering::Meter::open("", dir.join("metering.jsonl")).unwrap());
+    let meter = Arc::new(vogon_metering::Meter::open(dir.join("metering.jsonl")));
     f.manager.set_meter(meter.clone());
     let mut binding = f.binding("CAcaller");
     binding.route = "collections".into();

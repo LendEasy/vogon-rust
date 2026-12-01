@@ -10,5 +10,4 @@ repository = "https://github.com/LendEasy/vogon-rust"
 vogon-observability = { path = "../observability" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
-serde-saphyr = { version = "2", default-features = false, features = ["deserialize"] }
 uuid = { version = "1", features = ["v4"] }

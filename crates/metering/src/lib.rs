@@ -1,31 +1,24 @@
-//! Metering: what a call spends at the paid providers the gateway drives, priced from the rate
-//! card and written to the one metering log.
+//! Metering: what a call USES of the paid providers the gateway drives, written to the one
+//! metering log. The gateway never prices usage: the application's billing worker prices a call's
+//! events after the call ends, from the one rate card it keeps.
 //!
 //! A port of the Python gateway's `vogon/gateway/metering`, which is the reference:
 //!
 //! | file | role |
 //! |---|---|
-//! | `rate_cards.yaml` | the rate card, versioned (identical to the Python services' copies) |
-//! | `metering_event.v1.schema.json` | the event format as a JSON Schema (identical copy) |
-//! | [`rate_card`] | loads the card and prices one quantity |
+//! | `metering_event.v2.schema.json` | the event format as a JSON Schema (identical copy) |
 //! | [`events`] | builds and validates one event (CloudEvents 1.0, JSON) |
 //! | [`log`] | the writer of the one metering file |
 //!
-//! [`Meter`] is process-wide (the card and the log); [`CallMeter`] is one call's: the session,
-//! the customer billed and the call's metrics scope, with one helper per metered quantity.
-//! Nothing is priced at a default: a quantity the card cannot price is written at cost 0,
-//! tagged `unpriced`, and logged as an error.
+//! [`Meter`] is process-wide (the log); [`CallMeter`] is one call's: the session, the customer
+//! and the call's metrics scope, with one helper per metered quantity.
 pub mod events;
 pub mod log;
-pub mod rate_card;
 
 pub use events::{LIVE, MeteringEventError, Quantity, Tokens, Usage, usage_event, validate};
 pub use log::MeteringLog;
-pub use rate_card::{Price, RateCard, RateCardError};
 
-use serde_json::json;
 use std::{path::PathBuf, sync::Arc};
-use vogon_observability::{Level, emit};
 
 /// The gateway's `source` on every event it writes.
 pub const SOURCE: &str = "voice-gateway";
@@ -52,20 +45,16 @@ pub fn scope(tenant: &str, route: &str) -> String {
     }
 }
 
-/// The process's rate card and metering log.
+/// The process's metering log.
 pub struct Meter {
-    pub card: RateCard,
     pub log: MeteringLog,
 }
 impl Meter {
-    /// Load the card (`rate_cards_path`, empty for the packaged one) and open the log. A missing
-    /// or malformed card is an error: the gateway must not price calls at a default.
-    pub fn open(rate_cards_path: &str, log: PathBuf) -> Result<Self, RateCardError> {
-        let card = RateCard::load(rate_cards_path)?;
-        Ok(Self {
-            card,
+    /// Open the log (its file and folder are created on the first write).
+    pub fn open(log: PathBuf) -> Self {
+        Self {
             log: MeteringLog::open(log),
-        })
+        }
     }
     /// One call's meter.
     pub fn call(
@@ -84,7 +73,7 @@ impl Meter {
 }
 
 /// Whom a metered quantity belongs to: the call (the turn service's call id too), the customer
-/// billed (the tenant, which is the application's owner_id) and the call's metrics scope.
+/// (the tenant, which is the application's owner_id) and the call's metrics scope.
 #[derive(Clone)]
 pub struct CallMeter {
     pub meter: Arc<Meter>,
@@ -103,15 +92,11 @@ pub struct ModelUsage {
     pub input_tokens: u64,
     pub cached_tokens: u64,
     pub output_tokens: u64,
-    /// The cost the provider reported (OpenRouter), used by an `api` entry.
-    pub reported_cost: Option<f64>,
+    /// The cost the provider itself reported (OpenRouter), recorded as measured.
+    pub provider_reported_cost_usd: Option<f64>,
 }
 
 impl CallMeter {
-    pub fn card(&self) -> &RateCard {
-        &self.meter.card
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn write(
         &self,
@@ -122,41 +107,27 @@ impl CallMeter {
         start: f64,
         end: f64,
         quantity: Quantity,
-        billed_quantity: Option<Quantity>,
         tokens: Option<Tokens>,
-        price: Price,
-    ) -> Result<Price, MeteringEventError> {
-        if price.unpriced() {
-            emit(
-                Level::Error,
-                "metering",
-                "unpriced_usage",
-                json!({"call_id": self.session_id, "service": service, "provider": provider,
-                       "item": item, "rate_card": price.version}),
-            );
-        }
-        let event = usage_event(
-            &Usage {
-                source: SOURCE,
-                service,
-                session_id: &self.session_id,
-                customer_id: &self.customer_id,
-                workflow_id: &self.workflow_id,
-                phase: LIVE,
-                provider,
-                item,
-                task,
-                start,
-                end,
-                quantity,
-                billed_quantity,
-                tokens,
-                event_id: None,
-            },
-            &price,
-        )?;
-        self.meter.log.write(&event)?;
-        Ok(price)
+        provider_reported_cost_usd: Option<f64>,
+    ) -> Result<(), MeteringEventError> {
+        let event = usage_event(&Usage {
+            source: SOURCE,
+            service,
+            session_id: &self.session_id,
+            customer_id: &self.customer_id,
+            workflow_id: &self.workflow_id,
+            phase: LIVE,
+            provider,
+            item,
+            task,
+            start,
+            end,
+            quantity,
+            tokens,
+            provider_reported_cost_usd,
+            event_id: None,
+        })?;
+        self.meter.log.write(&event)
     }
 
     /// Speech-to-text: the seconds of audio streamed to the provider between `start` and `end`.
@@ -167,8 +138,8 @@ impl CallMeter {
         seconds: f64,
         start: f64,
         end: f64,
-    ) -> Result<Price, MeteringEventError> {
-        let price = self.card().audio_seconds(provider, model, seconds);
+    ) -> Result<(), MeteringEventError> {
+        let quantity = Quantity::Seconds(events::round_to(seconds, 3));
         self.write(
             events::STT,
             provider,
@@ -176,10 +147,9 @@ impl CallMeter {
             "",
             start,
             end,
-            Quantity::Seconds(events::round_to(seconds, 3)),
+            quantity,
             None,
             None,
-            price,
         )
     }
 
@@ -192,8 +162,8 @@ impl CallMeter {
         characters: u64,
         start: f64,
         end: f64,
-    ) -> Result<Price, MeteringEventError> {
-        let price = self.card().characters(provider, voice, characters);
+    ) -> Result<(), MeteringEventError> {
+        let quantity = Quantity::Count(characters);
         self.write(
             events::TTS,
             provider,
@@ -201,15 +171,14 @@ impl CallMeter {
             "",
             start,
             end,
-            Quantity::Count(characters),
+            quantity,
             None,
             None,
-            price,
         )
     }
 
-    /// A phone leg connected for `seconds`; billed_quantity is the seconds the provider bills
-    /// (rounded up to its increment: 215 s used, 240 s billed).
+    /// A phone leg connected for `seconds`. The quantity is the seconds used; billing applies the
+    /// provider's rounding (215 s used is billed as 240 s).
     pub fn telephony(
         &self,
         provider: &str,
@@ -217,10 +186,8 @@ impl CallMeter {
         seconds: f64,
         start: f64,
         end: f64,
-    ) -> Result<Price, MeteringEventError> {
-        let seconds = seconds.max(0.0);
-        let price = self.card().telephony(provider, item, seconds);
-        let billed = events::round_to(self.card().billed_minutes(provider, seconds) * 60.0, 3);
+    ) -> Result<(), MeteringEventError> {
+        let quantity = Quantity::Seconds(events::round_to(seconds.max(0.0), 3));
         self.write(
             events::TELEPHONY,
             provider,
@@ -228,10 +195,9 @@ impl CallMeter {
             "",
             start,
             end,
-            Quantity::Seconds(events::round_to(seconds, 3)),
-            Some(Quantity::Seconds(billed)),
+            quantity,
             None,
-            price,
+            None,
         )
     }
 
@@ -242,19 +208,16 @@ impl CallMeter {
         usage: &ModelUsage,
         start: f64,
         end: f64,
-    ) -> Result<Price, MeteringEventError> {
-        let price = self.card().tokens(
-            &usage.provider,
-            &usage.model,
-            usage.input_tokens,
-            usage.cached_tokens,
-            usage.output_tokens,
-            usage.reported_cost,
-        );
+    ) -> Result<(), MeteringEventError> {
         let item = if usage.model.is_empty() {
             "unknown"
         } else {
             usage.model.as_str()
+        };
+        let tokens = Tokens {
+            input: usage.input_tokens,
+            cached_input: usage.cached_tokens,
+            output: usage.output_tokens,
         };
         self.write(
             events::LLM,
@@ -264,13 +227,8 @@ impl CallMeter {
             start,
             end,
             Quantity::Count(usage.input_tokens + usage.output_tokens),
-            None,
-            Some(Tokens {
-                input: usage.input_tokens,
-                cached_input: usage.cached_tokens,
-                output: usage.output_tokens,
-            }),
-            price,
+            Some(tokens),
+            usage.provider_reported_cost_usd,
         )
     }
 }

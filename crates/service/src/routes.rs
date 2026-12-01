@@ -416,7 +416,7 @@ fn billed_seconds(call_id: &str, value: &str) -> f64 {
 }
 fn log_metering(
     call_id: &str,
-    result: std::result::Result<vogon_metering::Price, vogon_metering::MeteringEventError>,
+    result: std::result::Result<(), vogon_metering::MeteringEventError>,
 ) {
     if let Err(error) = result {
         emit(

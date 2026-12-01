@@ -42,7 +42,7 @@ pub struct Service {
     pub hooks: Arc<dyn Hooks>,
     pub transfers: Arc<vogon_escalation::Manager>,
     pub recordings: Arc<vogon_artifacts::store::Stores>,
-    /// The rate card and the one metering log (RATE_CARDS_PATH, METERING_LOG_PATH).
+    /// The one metering log (METERING_LOG_PATH): every call's usage, priced by the application's billing worker.
     pub meter: Arc<vogon_metering::Meter>,
     pub(crate) calls: Arc<Semaphore>,
     pub(crate) handshakes: Arc<Semaphore>,
@@ -158,27 +158,13 @@ impl Service {
             transfer_store,
         )
         .map_err(|e| Error::new(e.0))?;
-        // A missing or malformed rate card stops startup: calls must never be priced at a default.
-        let meter = Arc::new(
-            vogon_metering::Meter::open(
-                config.settings["rate_cards_path"].as_str().unwrap_or(""),
-                vogon_metering::log_path(
-                    config.settings["metering_log_path"].as_str().unwrap_or(""),
-                    config.settings["storage_base_path"]
-                        .as_str()
-                        .unwrap_or("./storage"),
-                ),
-            )
-            .map_err(|error| {
-                emit(
-                    Level::Error,
-                    "service",
-                    "rate_card_invalid",
-                    json!({"error": error.0}),
-                );
-                Error::new("invalid_rate_card")
-            })?,
-        );
+        // Every call's usage goes to the one metering log; the application's billing worker prices it.
+        let meter = Arc::new(vogon_metering::Meter::open(vogon_metering::log_path(
+            config.settings["metering_log_path"].as_str().unwrap_or(""),
+            config.settings["storage_base_path"]
+                .as_str()
+                .unwrap_or("./storage"),
+        )));
         transfers.set_meter(meter.clone());
         let recordings = vogon_artifacts::store::Stores::new(
             std::path::PathBuf::from(

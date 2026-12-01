@@ -25,8 +25,8 @@ configuration and compatibility decisions. The [transfer](crates/escalation/READ
 and [artifact](crates/artifacts/README.md) guides describe modules 11–12.
 [OPERATIONS.md](OPERATIONS.md) covers module 13, dependency retries, native
 readiness, metrics, metering, shutdown, packaging and outstanding deployment acceptance.
-The [metering guide](crates/metering/README.md) documents the rate card, the event format and
-every metered quantity.
+The [metering guide](crates/metering/README.md) documents the event format and every metered
+quantity.
 
 ## Build browsable API documentation
 

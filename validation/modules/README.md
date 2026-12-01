@@ -15,14 +15,14 @@ binary, and no wrappers are timed.
 
 | Module | Current result |
 |---|---|
-| Contracts/configuration | 1,758 parity cases passed |
+| Contracts/configuration | 1,752 parity cases passed |
 | Playback | 2,390 parity cases passed |
 | Barge-in/floor | 1,828 parity cases and nine native lifecycle tests passed |
 
 Contract coverage includes all types, required/omitted fields, explicit nulls,
 defaults, unknown fields, tagged unions, nested structures, typed roundtrips,
 opaque payloads, clock rebasing and selected permissive scalar behavior.
-Configuration coverage includes all 115 fields, coercion and invalid-value
+Configuration coverage includes all 114 fields, coercion and invalid-value
 rejection, initializer/environment/dotenv precedence, typed defaults, tenant
 overlays, snapshots, auth enablement and path resolution. Error acceptance is
 compared; Pydantic error text is not reproduced.

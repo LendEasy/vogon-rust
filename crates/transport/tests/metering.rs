@@ -119,7 +119,7 @@ fn meter(name: &str) -> Arc<Meter> {
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
-    Arc::new(Meter::open("", dir.join("metering.jsonl")).unwrap())
+    Arc::new(Meter::open(dir.join("metering.jsonl")))
 }
 fn by_service(meter: &Meter) -> std::collections::BTreeMap<String, Value> {
     meter.log.flush();
@@ -216,7 +216,8 @@ async fn a_phone_call_writes_its_speech_stream_and_model_usage_at_close() {
     let stream = &events["telephony"];
     assert_eq!(stream["item"], "media_stream_minute");
     assert!(stream["start_time"].as_str() <= stream["end_time"].as_str());
-    assert_eq!(stream["billed_quantity"].as_f64(), Some(60.0));
+    assert!(stream["quantity"].as_f64().unwrap() > 0.0);
+    assert_eq!(stream["unit"], "s");
     let judge = &events["llm"];
     assert_eq!(
         (judge["task"].as_str(), judge["quantity"].as_u64()),

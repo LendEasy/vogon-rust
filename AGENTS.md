@@ -41,9 +41,11 @@ Write the whole output to a file and read the failures from it; a truncated live
 Redis store tests need a `redis-server` binary on the path. Tests named `live_` call paid
 providers and stay opt-in; never run them by default.
 
-When the Python gateway's metering changes (`../voice-gateway/vogon/gateway/metering`), copy
-`rate_cards.yaml` and `metering_event.v1.schema.json` into `crates/metering/` and re-run
+When the Python gateway's metering format changes (`../voice-gateway/vogon/gateway/metering`),
+copy `metering_event.v2.schema.json` into `crates/metering/`, port the change, and re-run
 `python3 tools/export_metering_cases.py`; `crates/metering/tests/parity.rs` fails until you do.
+The gateway records quantities only: never add a rate card or a price here (billing is the
+application's).
 
 ## Commits
 

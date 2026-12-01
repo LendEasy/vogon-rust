@@ -1,5 +1,5 @@
 //! Twilio's callbacks meter the phone legs it bills, into the one metering log: the call's own
-//! leg from its completed status (`CallDuration`, billed in whole minutes) and a transfer's agent
+//! leg from its completed status (`CallDuration`, in seconds; billing rounds it) and a transfer's agent
 //! leg. A metering problem never changes the callback's answer.
 mod support;
 use serde_json::{Value, json};
@@ -63,30 +63,34 @@ async fn a_completed_call_is_metered_from_twilios_call_duration() {
         assert_eq!(response.json::<Value>().await.unwrap()["ok"], true);
     }
     let out = events_of(&gateway, "metered-out");
-    assert_eq!(out.len(), 1, "only the completed status bills the leg");
+    assert_eq!(out.len(), 1, "only the completed status meters the leg");
     let leg = &out[0];
     assert_eq!(
         (leg["customer_id"].as_str(), leg["workflow_id"].as_str()),
         (Some("acme"), Some("acme/collections"))
     );
+    // the seconds Twilio reported; billing rounds them to whole minutes when it prices the leg
     assert_eq!(
         (
             leg["item"].as_str(),
             leg["quantity"].as_f64(),
-            leg["billed_quantity"].as_f64()
+            leg["unit"].as_str()
         ),
-        (Some("outbound_minute"), Some(215.0), Some(240.0))
+        (Some("outbound_minute"), Some(215.0), Some("s"))
     );
     assert_eq!(leg["duration_ms"], 215_000);
-    assert!((leg["cost_usd"].as_f64().unwrap() - 4.0 * 0.014).abs() < 1e-12);
+    assert!(
+        leg.get("cost_usd").is_none(),
+        "metering records usage, never a price"
+    );
     let inbound = &events_of(&gateway, "metered-in")[0];
     assert_eq!(
         (
             inbound["item"].as_str(),
-            inbound["billed_quantity"].as_f64(),
+            inbound["quantity"].as_f64(),
             inbound["workflow_id"].as_str()
         ),
-        (Some("inbound_local_minute"), Some(60.0), Some("acme"))
+        (Some("inbound_local_minute"), Some(30.0), Some("acme"))
     );
 }
 
@@ -142,12 +146,12 @@ async fn a_completed_agent_leg_is_metered_under_the_callers_call() {
     assert_eq!(
         (
             legs[0]["item"].as_str(),
-            legs[0]["billed_quantity"].as_f64(),
+            legs[0]["quantity"].as_f64(),
             legs[0]["workflow_id"].as_str()
         ),
         (
             Some("outbound_minute"),
-            Some(180.0),
+            Some(125.0),
             Some("acme/collections")
         )
     );
@@ -161,6 +165,6 @@ async fn a_completed_agent_leg_is_metered_under_the_callers_call() {
     assert_eq!(
         events_of(&gateway, "metered-transfer").len(),
         1,
-        "a ringing leg bills nothing"
+        "a ringing leg meters nothing"
     );
 }

@@ -1,29 +1,12 @@
-//! The Rust metering crate answers exactly as the Python reference does
+//! The Rust metering crate writes exactly what the Python reference writes
 //! (`tools/export_metering_cases.py` recorded the Python answers in `python_cases.json`), and
-//! ships byte-identical copies of the shared rate card and schema.
+//! ships a byte-identical copy of the shared event schema.
 use serde_json::Value;
 use std::path::PathBuf;
-use vogon_metering::{
-    Price, RateCard,
-    events::{self, Quantity, Tokens, Usage},
-};
+use vogon_metering::events::{self, Quantity, Tokens, Usage};
 
 fn cases() -> Value {
     serde_json::from_str(include_str!("python_cases.json")).expect("python_cases.json parses")
-}
-fn card() -> RateCard {
-    RateCard::load("").expect("the packaged card loads")
-}
-fn same_price(price: &Price, expected: &Value, what: &str) {
-    let cost = expected["cost_usd"].as_f64().unwrap();
-    assert!(
-        (price.cost_usd - cost).abs() <= 1e-15 * cost.abs().max(1.0),
-        "{what}: cost {} != Python {cost}",
-        price.cost_usd
-    );
-    assert_eq!(price.pricing, expected["pricing"], "{what}: pricing");
-    assert_eq!(price.version, expected["version"], "{what}: version");
-    assert_eq!(price.entry, expected["entry"], "{what}: matched entry");
 }
 fn u(value: &Value) -> u64 {
     value.as_u64().unwrap()
@@ -33,66 +16,6 @@ fn f(value: &Value) -> f64 {
 }
 fn s(value: &Value) -> &str {
     value.as_str().unwrap()
-}
-
-#[test]
-fn the_packaged_card_is_the_version_python_prices_with() {
-    assert_eq!(card().version, cases()["version"]);
-}
-
-#[test]
-fn model_calls_are_priced_as_python_prices_them() {
-    let card = card();
-    for case in cases()["tokens"].as_array().unwrap() {
-        let a = case["args"].as_array().unwrap();
-        let price = card.tokens(
-            s(&a[0]),
-            s(&a[1]),
-            u(&a[2]),
-            u(&a[3]),
-            u(&a[4]),
-            a[5].as_f64(),
-        );
-        same_price(&price, &case["price"], &format!("tokens {a:?}"));
-    }
-}
-
-#[test]
-fn speech_and_phone_are_priced_as_python_prices_them() {
-    let card = card();
-    let all = cases();
-    for case in all["audio"].as_array().unwrap() {
-        let a = case["args"].as_array().unwrap();
-        same_price(
-            &card.audio_seconds(s(&a[0]), s(&a[1]), f(&a[2])),
-            &case["price"],
-            &format!("audio {a:?}"),
-        );
-    }
-    for case in all["characters"].as_array().unwrap() {
-        let a = case["args"].as_array().unwrap();
-        same_price(
-            &card.characters(s(&a[0]), s(&a[1]), u(&a[2])),
-            &case["price"],
-            &format!("characters {a:?}"),
-        );
-    }
-    for case in all["phone"].as_array().unwrap() {
-        let a = case["args"].as_array().unwrap();
-        same_price(
-            &card.telephony(s(&a[0]), s(&a[1]), f(&a[2])),
-            &case["price"],
-            &format!("phone {a:?}"),
-        );
-    }
-    for case in all["billed_minutes"].as_array().unwrap() {
-        let a = case["args"].as_array().unwrap();
-        assert_eq!(
-            card.billed_minutes(s(&a[0]), f(&a[1])),
-            f(&case["minutes"]),
-            "billed minutes {a:?}"
-        );
-    }
 }
 
 #[test]
@@ -116,21 +39,6 @@ fn timestamps_and_rounding_are_written_as_python_writes_them() {
     }
 }
 
-fn price_for(card: &RateCard, spec: &[Value]) -> Price {
-    match s(&spec[0]) {
-        "audio" => card.audio_seconds(s(&spec[1]), s(&spec[2]), f(&spec[3])),
-        "characters" => card.characters(s(&spec[1]), s(&spec[2]), u(&spec[3])),
-        "phone" => card.telephony(s(&spec[1]), s(&spec[2]), f(&spec[3])),
-        _ => card.tokens(
-            s(&spec[1]),
-            s(&spec[2]),
-            u(&spec[3]),
-            u(&spec[4]),
-            u(&spec[5]),
-            spec[6].as_f64(),
-        ),
-    }
-}
 fn quantity(value: &Value) -> Quantity {
     if value.is_u64() {
         Quantity::Count(u(value))
@@ -139,7 +47,6 @@ fn quantity(value: &Value) -> Quantity {
     }
 }
 fn build(inputs: &Value, event_id: &str) -> Result<Value, events::MeteringEventError> {
-    let card = card();
     let tokens = inputs
         .get("tokens")
         .filter(|t| !t.is_null())
@@ -148,7 +55,7 @@ fn build(inputs: &Value, event_id: &str) -> Result<Value, events::MeteringEventE
             cached_input: u(&t["cached_input"]),
             output: u(&t["output"]),
         });
-    let usage = Usage {
+    events::usage_event(&Usage {
         source: s(&inputs["source"]),
         service: s(&inputs["service"]),
         session_id: s(&inputs["session_id"]),
@@ -161,14 +68,12 @@ fn build(inputs: &Value, event_id: &str) -> Result<Value, events::MeteringEventE
         start: f(&inputs["start"]),
         end: f(&inputs["end"]),
         quantity: quantity(&inputs["quantity"]),
-        billed_quantity: inputs.get("billed_quantity").map(quantity),
         tokens,
+        provider_reported_cost_usd: inputs
+            .get("provider_reported_cost_usd")
+            .and_then(Value::as_f64),
         event_id: Some(event_id),
-    };
-    events::usage_event(
-        &usage,
-        &price_for(&card, inputs["price"].as_array().unwrap()),
-    )
+    })
 }
 
 #[test]
@@ -199,7 +104,7 @@ fn python_metering() -> Option<PathBuf> {
         PathBuf::from("/voice-gateway/vogon/gateway/metering"),
     ]
     .into_iter()
-    .find(|p| p.join("rate_cards.yaml").exists())
+    .find(|p| p.join("events.py").exists())
 }
 
 #[test]
@@ -208,14 +113,13 @@ fn the_shared_files_are_the_python_services_copies() {
         eprintln!("skipped: the voice-gateway tree is not beside this one");
         return;
     };
-    for name in ["rate_cards.yaml", "metering_event.v1.schema.json"] {
-        let ours = std::fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(name)).unwrap();
-        let theirs = std::fs::read(reference.join(name)).unwrap();
-        assert!(
-            ours == theirs,
-            "{name} differs from the Python copy: copy it and re-run tools/export_metering_cases.py"
-        );
-    }
+    let name = "metering_event.v2.schema.json";
+    let ours = std::fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(name)).unwrap();
+    let theirs = std::fs::read(reference.join(name)).unwrap();
+    assert!(
+        ours == theirs,
+        "{name} differs from the Python copy: copy it and re-run tools/export_metering_cases.py"
+    );
 }
 
 #[test]

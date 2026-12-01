@@ -24,7 +24,7 @@ deployment or every behavior of the owning Python transport has been ported.
 | Order | Boundary | Status and parity gate | Remaining integration |
 |---|---|---|---|
 | Existing | `audio-core` | AEC: 81 pass / 6 known xfail, 46,376 exact frames. Mixer: 20 pass plus 257 differential cases, 24,000 exact frames. Formats: 91 cases. Direct C SpeexDSP/VAD; 12,600 exact runtime acoustic frames including recorded speech and changing paths. | Production/live-call acceptance; existing cold-start and changing-path transition leakage remain. |
-| 1 | `contracts`, `configuration` | Implemented; 1,758 differential cases. 33 contract types, 115 config fields. | Service bootstrap supplies parsed dotenv/environment; JSON-safe finite values and i64 integer range are the native boundary. |
+| 1 | `contracts`, `configuration` | Implemented; 1,752 differential cases. 33 contract types, 114 config fields. | Service bootstrap supplies parsed dotenv/environment; JSON-safe finite values and i64 integer range are the native boundary. |
 | 2 | `audio-runtime` | Implemented; four concurrent calls, 880 exact inbound frames and all generated output chunks; two native queue/lifecycle tests. | Async transport bridge implemented; process admission is wired; production packaging remains. CPython GIL throughput is not measured. |
 | 3 | `playback` | Implemented control core; 2,390 differential cases. Queues, splitting, sentence pacing/actions, delivery reports, horizon ledger, mark receipts and drain-clear state. | Default transport/provider wiring, retry and clocks implemented; legacy burst/window paths and full service acceptance remain. |
 | 4 | `barge-in` | Implemented decision core; 1,828 differential cases and five native lifecycle tests. Adaptive/provisional gate, semantic fast paths, episode/floor policy, protected/absorb behavior, classifier deadlines/stale results and generation-aware admission. | Effects, retained VAD, open STT feed and timers wired through module 5; module 8 now supplies and wires the remote judge client. Older optional transport window orchestration remains outside this default-controller port. |
@@ -60,14 +60,14 @@ behind the existing Turn API; its business logic is not part of this migration.
 per-call policy without importing the Python gateway at runtime.
 
 - [x] Port typed messages, event unions, compatibility decoding and settings precedence.
-- [x] Generate 33 contract types and 115 configuration fields from the Python reference.
+- [x] Generate 33 contract types and 114 configuration fields from the Python reference.
 - [x] Document generated type roles and preserve them during regeneration.
 - [x] Connect validated settings and call snapshots to service startup and session
   creation in module 10; avoid separate sources of defaults.
 - [x] Validate complete StartCall, ProcessEvents and EndCall exchanges through module 9's native HTTP client.
 - [ ] Keep schemas and parity cases synchronized with any upstream contract changes.
 
-**Completion gate:** Existing 1,758 differential cases remain passing; real client
+**Completion gate:** Existing 1,752 differential cases remain passing; real client
 serialization and service configuration precedence are covered by integration tests.
 Finite JSON values and i64 integers remain the documented native boundary.
 
@@ -390,8 +390,9 @@ Dockerfile and `.github/workflows`. See [operations](OPERATIONS.md) and the
   document and test leading-zero scalar migration behavior.
 - [x] Complete the pinned Docker build and non-root gateway/echo smoke tests.
 - [x] Meter each call's paid usage into the one metering log shared with the Python services
-  (`crates/metering`): the same rate card and CloudEvents format, Python parity cases for every
-  price and event, and per-site tests (speech, media stream, model calls, Twilio legs, transfer renders).
+  (`crates/metering`): quantities only, in the same CloudEvents format, priced after the call by
+  the application's billing worker; Python parity cases for every event, and per-site tests
+  (speech, media stream, model calls, Twilio legs, transfer renders).
 - [ ] Rerun repaired workflows on hosted CI after publication.
 - [ ] Bound provider buffering and concurrent recording finalization; establish
   production resource/admission limits with load and long-duration evidence.

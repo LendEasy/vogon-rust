@@ -1,5 +1,5 @@
-//! One call's meter writes priced events, in the class's unit, to the one metering file; many
-//! writers on one file never interleave a line.
+//! One call's meter writes its usage, in the class's unit and with no price, to the one metering
+//! file; many writers on one file never interleave a line.
 use serde_json::Value;
 use std::sync::Arc;
 use vogon_metering::{CallMeter, Meter, MeteringLog, ModelUsage, events, log};
@@ -7,7 +7,7 @@ use vogon_metering::{CallMeter, Meter, MeteringLog, ModelUsage, events, log};
 const T0: f64 = 1_764_590_000.0;
 
 fn meter(dir: &std::path::Path) -> (CallMeter, Arc<Meter>) {
-    let meter = Arc::new(Meter::open("", dir.join("metering").join("metering.jsonl")).unwrap());
+    let meter = Arc::new(Meter::open(dir.join("metering").join("metering.jsonl")));
     (meter.call("call-1", "acme", "acme/collections"), meter)
 }
 fn written(meter: &Meter) -> Vec<Value> {
@@ -25,52 +25,49 @@ fn uuid_like() -> String {
 }
 
 #[test]
-fn a_calls_usage_becomes_priced_events_of_that_call_and_customer() {
+fn a_calls_usage_becomes_events_of_that_call_and_customer_with_no_price() {
     let dir = temp("call");
     let (call, meter) = meter(&dir);
-    let stt = call
-        .stt("deepgram", "flux-general-en", 215.0, T0, T0 + 216.0)
+    call.stt("deepgram", "flux-general-en", 215.0, T0, T0 + 216.0)
         .unwrap();
-    let tts = call
-        .tts("deepgram", "aura-2-thalia-en", 2354, T0, T0 + 216.0)
+    call.tts("deepgram", "aura-2-thalia-en", 2354, T0, T0 + 216.0)
         .unwrap();
-    let stream = call
-        .telephony("twilio", "media_stream_minute", 215.0, T0 + 1.0, T0 + 216.0)
+    call.telephony("twilio", "media_stream_minute", 215.0, T0 + 1.0, T0 + 216.0)
         .unwrap();
-    let rounded = |x: f64| (x * 10_000.0).round() / 10_000.0;
-    assert_eq!(
-        [
-            rounded(stt.cost_usd),
-            rounded(tts.cost_usd),
-            rounded(stream.cost_usd)
-        ],
-        [0.0233, 0.0706, 0.0176]
-    );
     let events = written(&meter);
     assert_eq!(events.len(), 3);
     for event in &events {
         events::validate(event).unwrap();
         assert_eq!(event["source"], "voice-gateway");
         assert_eq!(event["subject"], "acme");
+        assert_eq!(event["dataschema"], "metering_event.v2.schema.json");
         assert_eq!(event["data"]["session_id"], "call-1");
         assert_eq!(event["data"]["workflow_id"], "acme/collections");
-        assert_eq!(event["data"]["rate_card"], "2026-12-01");
+        for priced in [
+            "cost_usd",
+            "pricing",
+            "rate_card",
+            "billed_quantity",
+            "currency",
+        ] {
+            assert!(
+                event["data"].get(priced).is_none(),
+                "{priced} is billing's, not metering's"
+            );
+        }
     }
     let phone = &events[2]["data"];
     assert_eq!(
-        (
-            phone["quantity"].as_f64(),
-            phone["billed_quantity"].as_f64(),
-            phone["unit"].as_str()
-        ),
-        (Some(215.0), Some(240.0), Some("s"))
+        (phone["quantity"].as_f64(), phone["unit"].as_str()),
+        (Some(215.0), Some("s"))
     );
     assert_eq!(phone["duration_ms"], 215_000);
     assert_eq!(events[1]["data"]["unit"], "{character}");
+    assert_eq!(events[1]["data"]["quantity"], 2354);
 }
 
 #[test]
-fn model_calls_carry_their_token_split_and_an_api_figure_is_kept() {
+fn model_calls_carry_their_token_split_and_the_cost_a_provider_reported() {
     let dir = temp("model");
     let (call, meter) = meter(&dir);
     let judge = ModelUsage {
@@ -81,10 +78,9 @@ fn model_calls_carry_their_token_split_and_an_api_figure_is_kept() {
         input_tokens: 1400,
         cached_tokens: 0,
         output_tokens: 240,
-        reported_cost: None,
+        provider_reported_cost_usd: None,
     };
-    let price = call.model(&judge, T0, T0 + 60.0).unwrap();
-    assert!((price.cost_usd - (1400.0 * 0.35 + 240.0 * 0.75) / 1e6).abs() < 1e-15);
+    call.model(&judge, T0, T0 + 60.0).unwrap();
     let jev = ModelUsage {
         provider: "openrouter".into(),
         model: "typesafe/jev".into(),
@@ -93,9 +89,9 @@ fn model_calls_carry_their_token_split_and_an_api_figure_is_kept() {
         input_tokens: 900,
         cached_tokens: 0,
         output_tokens: 12,
-        reported_cost: Some(0.00031),
+        provider_reported_cost_usd: Some(0.00031),
     };
-    assert_eq!(call.model(&jev, T0, T0 + 0.42).unwrap().pricing, "api");
+    call.model(&jev, T0, T0 + 0.42).unwrap();
     let events = written(&meter);
     assert_eq!(events[0]["type"], "metering.llm");
     assert_eq!(
@@ -103,16 +99,12 @@ fn model_calls_carry_their_token_split_and_an_api_figure_is_kept() {
         serde_json::json!({"input": 1400, "cached_input": 0, "output": 240})
     );
     assert_eq!(events[0]["data"]["quantity"], 1640);
+    assert!(events[0]["data"]["provider_reported_cost_usd"].is_null());
     assert_eq!(events[1]["data"]["duration_ms"], 420);
-}
-
-#[test]
-fn an_unknown_voice_is_written_unpriced_never_defaulted() {
-    let dir = temp("unpriced");
-    let (call, meter) = meter(&dir);
-    let price = call.tts("deepgram", "orpheus-1", 100, T0, T0).unwrap();
-    assert!(price.unpriced() && price.cost_usd == 0.0);
-    assert_eq!(written(&meter)[0]["data"]["pricing"], "unpriced");
+    assert_eq!(
+        events[1]["data"]["provider_reported_cost_usd"].as_f64(),
+        Some(0.00031)
+    );
 }
 
 #[test]
@@ -130,15 +122,12 @@ fn a_malformed_event_is_refused_and_nothing_is_written() {
 fn writers_appending_to_one_file_never_interleave_a_line() {
     let dir = temp("concurrent");
     let path = dir.join("metering.jsonl");
-    let card = vogon_metering::RateCard::load("").unwrap();
     let threads: Vec<_> = (0..4)
         .map(|writer| {
             let path = path.clone();
-            let card = card.clone();
             std::thread::spawn(move || {
                 // each writer its own log (its own descriptor), as separate processes would be
                 let log = MeteringLog::open(&path);
-                let price = card.characters("deepgram", "aura-2-thalia-en", 1000);
                 for n in 0..300 {
                     let usage = events::Usage {
                         source: "writer",
@@ -153,12 +142,11 @@ fn writers_appending_to_one_file_never_interleave_a_line() {
                         start: T0,
                         end: T0 + 1.0,
                         quantity: events::Quantity::Count(1000),
-                        billed_quantity: None,
                         tokens: None,
+                        provider_reported_cost_usd: None,
                         event_id: None,
                     };
-                    log.write(&events::usage_event(&usage, &price).unwrap())
-                        .unwrap();
+                    log.write(&events::usage_event(&usage).unwrap()).unwrap();
                 }
                 log.close();
             })

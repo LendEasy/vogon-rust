@@ -268,7 +268,7 @@ impl SessionFactory {
                     input_tokens: result.input_tokens.max(0) as u64,
                     cached_tokens: 0,
                     output_tokens: result.output_tokens.max(0) as u64,
-                    reported_cost: Some(result.cost_usd),
+                    provider_reported_cost_usd: Some(result.cost_usd),
                 };
                 if let Err(error) =
                     meter.model(&usage, end - trace.latency_ms.max(0.0) / 1000.0, end)
@@ -427,7 +427,7 @@ mod metering_tests {
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        let meter = Arc::new(vogon_metering::Meter::open("", dir.join("metering.jsonl")).unwrap());
+        let meter = Arc::new(vogon_metering::Meter::open(dir.join("metering.jsonl")));
         let factory = factory(Some(meter.call("call-3", "acme", "acme/collections")));
         let mut config = Config::default();
         let clients = factory.metered_clients(&mut config);
@@ -467,18 +467,15 @@ mod metering_tests {
         assert_eq!(events.len(), 1);
         let data = &events[0]["data"];
         assert_eq!(
-            (
-                data["provider"].as_str(),
-                data["task"].as_str(),
-                data["pricing"].as_str()
-            ),
-            (Some("openrouter"), Some("front_move"), Some("api"))
+            (data["provider"].as_str(), data["task"].as_str()),
+            (Some("openrouter"), Some("front_move"))
         );
         assert_eq!(
             (data["session_id"].as_str(), data["duration_ms"].as_i64()),
             (Some("call-3"), Some(420))
         );
-        assert_eq!(data["cost_usd"].as_f64(), Some(0.00031));
+        // the cost OpenRouter reported, recorded as measured: billing prices Jev calls by it
+        assert_eq!(data["provider_reported_cost_usd"].as_f64(), Some(0.00031));
     }
 
     #[test]

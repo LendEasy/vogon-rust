@@ -2,17 +2,16 @@
 //!
 //! A port of the Python gateway's `vogon/gateway/metering/events.py`, the reference for the
 //! format: CloudEvents 1.0 in the JSON event format, one event per line, with the measurement in
-//! `data`. See `README.md` beside this crate for every key. The JSON Schema
-//! (`metering_event.v1.schema.json`) is the same file the Python services ship.
-use crate::rate_card::Price;
+//! `data`. An event records what was USED, never what it cost: the application's billing worker
+//! prices a call's events after it ends. See `README.md` beside this crate for every key. The JSON
+//! Schema (`metering_event.v2.schema.json`) is the same file the Python services ship.
 use serde_json::{Map, Number, Value, json};
 
 pub const SPEC_VERSION: &str = "1.0";
 pub const DATA_CONTENT_TYPE: &str = "application/json";
-pub const METERING_SCHEMA: &str = "metering_event.v1.schema.json";
+pub const METERING_SCHEMA: &str = "metering_event.v2.schema.json";
 /// The JSON Schema of the format, identical to the Python services' copies.
-pub const SCHEMA: &str = include_str!("../metering_event.v1.schema.json");
-pub const CURRENCY: &str = "USD";
+pub const SCHEMA: &str = include_str!("../metering_event.v2.schema.json");
 pub const TYPE_PREFIX: &str = "metering.";
 
 pub const LLM: &str = "llm";
@@ -38,7 +37,7 @@ pub fn unit_of(service: &str) -> Option<&'static str> {
     }
 }
 
-pub const DATA_FIELDS: [&str; 19] = [
+pub const DATA_FIELDS: [&str; 15] = [
     "session_id",
     "customer_id",
     "workflow_id",
@@ -52,12 +51,8 @@ pub const DATA_FIELDS: [&str; 19] = [
     "duration_ms",
     "quantity",
     "unit",
-    "billed_quantity",
     "tokens",
-    "cost_usd",
-    "currency",
-    "pricing",
-    "rate_card",
+    "provider_reported_cost_usd",
 ];
 
 /// An event that does not meet the format: a bug in the code that measured it.
@@ -155,13 +150,14 @@ pub struct Usage<'a> {
     pub start: f64,
     pub end: f64,
     pub quantity: Quantity,
-    pub billed_quantity: Option<Quantity>,
     pub tokens: Option<Tokens>,
+    /// The cost the provider itself reported for this usage (OpenRouter), as measured.
+    pub provider_reported_cost_usd: Option<f64>,
     pub event_id: Option<&'a str>,
 }
 
 /// One metering event. The unit is the class's: a caller cannot pick another.
-pub fn usage_event(usage: &Usage<'_>, price: &Price) -> Result<Value, MeteringEventError> {
+pub fn usage_event(usage: &Usage<'_>) -> Result<Value, MeteringEventError> {
     let Some(unit) = unit_of(usage.service) else {
         return Err(MeteringEventError(format!(
             "unknown metered service {:?} (one of {SERVICES:?})",
@@ -201,12 +197,11 @@ pub fn usage_event(usage: &Usage<'_>, price: &Price) -> Result<Value, MeteringEv
             "duration_ms": if duration_ms.is_finite() { json!(duration_ms as i64) } else { Value::Null },
             "quantity": usage.quantity.json(),
             "unit": unit,
-            "billed_quantity": usage.billed_quantity.unwrap_or(usage.quantity).json(),
             "tokens": tokens,
-            "cost_usd": round_to(price.cost_usd, 8),
-            "currency": CURRENCY,
-            "pricing": price.pricing,
-            "rate_card": price.version,
+            "provider_reported_cost_usd": usage
+                .provider_reported_cost_usd
+                .and_then(Number::from_f64)
+                .map_or(Value::Null, Value::Number),
         },
     });
     validate(&event)?;
@@ -290,7 +285,7 @@ pub fn validate(event: &Value) -> Result<(), MeteringEventError> {
     if event["subject"] != data["customer_id"] {
         return err("metering event subject is not its customer".into());
     }
-    for key in ["quantity", "billed_quantity", "cost_usd", "duration_ms"] {
+    for key in ["quantity", "duration_ms"] {
         non_negative(data, key)?;
     }
     if string(&data["end_time"]) < string(&data["start_time"]) {
@@ -313,8 +308,11 @@ pub fn validate(event: &Value) -> Result<(), MeteringEventError> {
             return err("an llm event's quantity is its input + output tokens".into());
         }
     }
-    if data["currency"] != CURRENCY {
-        return err(format!("metering event currency {:?}", data["currency"]));
+    let reported = &data["provider_reported_cost_usd"];
+    if !reported.is_null() && !reported.as_f64().is_some_and(|v| v.is_finite() && v >= 0.0) {
+        return err(format!(
+            "provider_reported_cost_usd must be null or a finite number >= 0, got {reported}"
+        ));
     }
     Ok(())
 }
