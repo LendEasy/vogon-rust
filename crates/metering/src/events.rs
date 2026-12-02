@@ -18,7 +18,8 @@ pub const LLM: &str = "llm";
 pub const STT: &str = "stt";
 pub const TTS: &str = "tts";
 pub const TELEPHONY: &str = "telephony";
-pub const SERVICES: [&str; 4] = [LLM, STT, TTS, TELEPHONY];
+pub const MESSAGING: &str = "messaging";
+pub const SERVICES: [&str; 5] = [LLM, STT, TTS, TELEPHONY, MESSAGING];
 
 pub const LIVE: &str = "live";
 pub const POST_CALL: &str = "post_call";
@@ -26,6 +27,7 @@ pub const POST_CALL: &str = "post_call";
 pub const SECONDS: &str = "s";
 pub const TOKENS: &str = "{token}";
 pub const CHARACTERS: &str = "{character}";
+pub const SEGMENTS: &str = "{segment}";
 
 /// The one unit each class measures in.
 pub fn unit_of(service: &str) -> Option<&'static str> {
@@ -33,6 +35,7 @@ pub fn unit_of(service: &str) -> Option<&'static str> {
         LLM => Some(TOKENS),
         STT | TELEPHONY => Some(SECONDS),
         TTS => Some(CHARACTERS),
+        MESSAGING => Some(SEGMENTS),
         _ => None,
     }
 }

@@ -315,6 +315,50 @@
           "provider_reported_cost_usd": 0.00031
         }
       }
+    },
+    {
+      "inputs": {
+        "source": "data-plane",
+        "service": "messaging",
+        "session_id": "call-1",
+        "customer_id": "acme",
+        "workflow_id": "acme/collections",
+        "phase": "live",
+        "provider": "twilio",
+        "item": "sms_outbound",
+        "task": "payment_link",
+        "start": 1764590030.25,
+        "end": 1764590030.25,
+        "quantity": 2
+      },
+      "event_id": "case-5",
+      "event": {
+        "specversion": "1.0",
+        "id": "case-5",
+        "source": "data-plane",
+        "type": "metering.messaging",
+        "subject": "acme",
+        "time": "2025-12-01T11:53:50.250Z",
+        "datacontenttype": "application/json",
+        "dataschema": "metering_event.v2.schema.json",
+        "data": {
+          "session_id": "call-1",
+          "customer_id": "acme",
+          "workflow_id": "acme/collections",
+          "phase": "live",
+          "service": "messaging",
+          "provider": "twilio",
+          "item": "sms_outbound",
+          "task": "payment_link",
+          "start_time": "2025-12-01T11:53:50.250Z",
+          "end_time": "2025-12-01T11:53:50.250Z",
+          "duration_ms": 0,
+          "quantity": 2,
+          "unit": "{segment}",
+          "tokens": null,
+          "provider_reported_cost_usd": null
+        }
+      }
     }
   ],
   "invalid": [
@@ -484,7 +528,7 @@
     }
   ],
   "sources": {
-    "voice-gateway/vogon/gateway/metering/events.py": "9bc96c377ff91d5d02d8cb62159fe0b36350a4cdb6a6ede57365a8838ff5d891",
-    "voice-gateway/vogon/gateway/metering/metering_event.v2.schema.json": "ee5e202461c3ca54f28e0c852e01f3791de48bd8862778535b98cf7c19502bfc"
+    "voice-gateway/vogon/gateway/metering/events.py": "270ed9a0ef78bfc7f6ee7191cdcbafb7f291860e8469a49d68532ac3b44b339c",
+    "voice-gateway/vogon/gateway/metering/metering_event.v2.schema.json": "092bcbb477e26199145adf69ccf52c7ef7d756cc59814863cb0742faf372f0bd"
   }
 }

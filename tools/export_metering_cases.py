@@ -38,6 +38,9 @@ EVENTS = [
     dict(source='voice-gateway', service='llm', session_id='call-1', customer_id='', workflow_id='w', phase='live',
          provider='openrouter', item='typesafe/jev', task='front_move', start=1764590029.58, end=1764590030.0,
          quantity=912, tokens={'input': 900, 'cached_input': 0, 'output': 12}, provider_reported_cost_usd=0.00031),
+    dict(source='data-plane', service='messaging', session_id='call-1', customer_id='acme', workflow_id='acme/collections',
+         phase='live', provider='twilio', item='sms_outbound', task='payment_link', start=1764590030.25,
+         end=1764590030.25, quantity=2),
 ]
 INVALID = [
     ('end before start', dict(EVENTS[0], start=1764590300.0)),
