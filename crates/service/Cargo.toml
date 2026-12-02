@@ -39,6 +39,7 @@ vogon-artifacts = { path = "../artifacts" }
 
 vogon-escalation = { path = "../escalation" }
 vogon-metering = { path = "../metering" }
+vogon-metrics = { path = "../metrics" }
 
 [dev-dependencies]
 tokio-tungstenite = "0.28"

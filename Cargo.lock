@@ -2594,6 +2594,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vogon-metrics"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "vogon-observability",
+]
+
+[[package]]
 name = "vogon-observability"
 version = "0.1.0"
 dependencies = [
@@ -2616,6 +2624,7 @@ dependencies = [
  "vogon-contracts",
  "vogon-front",
  "vogon-metering",
+ "vogon-metrics",
  "vogon-observability",
  "vogon-playback",
  "vogon-resilience",
@@ -2683,6 +2692,7 @@ dependencies = [
  "vogon-escalation",
  "vogon-front",
  "vogon-metering",
+ "vogon-metrics",
  "vogon-observability",
  "vogon-orchestration",
  "vogon-redis",

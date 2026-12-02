@@ -44,6 +44,8 @@ pub struct Service {
     pub recordings: Arc<vogon_artifacts::store::Stores>,
     /// The one metering log (METERING_LOG_PATH): every call's usage, priced by the application's billing worker.
     pub meter: Arc<vogon_metering::Meter>,
+    /// The process's metrics files (the latency figures the dashboard reads).
+    pub metrics_log: Arc<vogon_metrics::MetricsLog>,
     pub(crate) calls: Arc<Semaphore>,
     pub(crate) handshakes: Arc<Semaphore>,
     registry: Mutex<HashSet<String>>,
@@ -166,6 +168,15 @@ impl Service {
                 .unwrap_or("./storage"),
         )));
         transfers.set_meter(meter.clone());
+        // Every call's latency figures go to the metrics files the application's dashboard reads.
+        let metrics_log = Arc::new(vogon_metrics::MetricsLog::open(
+            config.settings["storage_base_path"]
+                .as_str()
+                .unwrap_or("./storage"),
+            config.settings["metrics_namespace"]
+                .as_str()
+                .unwrap_or("vogon"),
+        ));
         let recordings = vogon_artifacts::store::Stores::new(
             std::path::PathBuf::from(
                 config.settings["recordings_path"]
@@ -189,6 +200,7 @@ impl Service {
             hooks: Arc::new(NoHooks),
             transfers,
             meter,
+            metrics_log,
             registry: Mutex::new(HashSet::new()),
             count: watch::channel(0).0,
             stopping: watch::channel(false).0,
@@ -555,6 +567,11 @@ impl Service {
             payload: record.app_payload.clone(),
         });
         config.provider_call_id = record.provider_call_id.clone();
+        config.metrics = Some(vogon_metrics::CallMetrics::new(
+            self.metrics_log.clone(),
+            &vogon_metering::scope(&record.tenant, &record.route),
+            &record.call_id,
+        ));
         config.front_timing = (&vogon_front::config::Settings::from_gateway(&self.config.settings)
             .map_err(|_| Error::new("invalid_front_settings"))?)
             .into();

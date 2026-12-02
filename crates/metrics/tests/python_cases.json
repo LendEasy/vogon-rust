@@ -1,0 +1,506 @@
+{
+ "source_sha256": "ffef5575f032fd5715ab4054eb41f115cdceaafb531e71a9b4e1b0cd788be8cb",
+ "namespace": "vogon",
+ "pid": 4242,
+ "rows": [
+  {
+   "ts_ms": 1764590000123,
+   "metric": "response_latency_ms",
+   "workflow_id": "acme/collections",
+   "value": 1840.0,
+   "tags": {
+    "agent_id": "maya",
+    "instance_id": "call-7"
+   }
+  },
+  {
+   "ts_ms": 1764590000456,
+   "metric": "tts_first_chunk_ms",
+   "workflow_id": "acme/collections",
+   "value": 92.53,
+   "tags": {
+    "instance_id": "call-7"
+   }
+  },
+  {
+   "ts_ms": 1764590001789,
+   "metric": "front_first_chunk_ms",
+   "workflow_id": "acme/collections",
+   "value": 310.0,
+   "tags": {
+    "instance_id": "call-7"
+   }
+  },
+  {
+   "ts_ms": 1764590002000,
+   "metric": "response_latency_ms",
+   "workflow_id": "acme/collections",
+   "value": 12000.5,
+   "tags": {
+    "agent_id": "unknown",
+    "instance_id": "call-7"
+   }
+  },
+  {
+   "ts_ms": 1764590003000,
+   "metric": "llm_input_tokens",
+   "workflow_id": "acme",
+   "value": 1400.0,
+   "tags": {
+    "instance_id": "call-8",
+    "call_type": "barge_judge"
+   }
+  },
+  {
+   "ts_ms": 1764590004000,
+   "metric": "call_completed",
+   "workflow_id": "acme",
+   "value": 1.0,
+   "tags": {
+    "instance_id": "call-8",
+    "end_reason": "hangup"
+   }
+  },
+  {
+   "ts_ms": 1764590005000,
+   "metric": "a_metric_not_in_the_table",
+   "workflow_id": "acme",
+   "value": 7.0,
+   "tags": {
+    "instance_id": "call-8"
+   }
+  }
+ ],
+ "request": {
+  "resourceMetrics": [
+   {
+    "resource": {
+     "attributes": [
+      {
+       "key": "service.name",
+       "value": {
+        "stringValue": "voice-gateway"
+       }
+      },
+      {
+       "key": "service.namespace",
+       "value": {
+        "stringValue": "vogon"
+       }
+      },
+      {
+       "key": "process.pid",
+       "value": {
+        "intValue": "4242"
+       }
+      }
+     ]
+    },
+    "scopeMetrics": [
+     {
+      "scope": {
+       "name": "vogon.metrics",
+       "version": "1"
+      },
+      "metrics": [
+       {
+        "name": "vogon.response.duration",
+        "unit": "s",
+        "histogram": {
+         "dataPoints": [
+          {
+           "attributes": [
+            {
+             "key": "vogon.workflow.id",
+             "value": {
+              "stringValue": "acme/collections"
+             }
+            },
+            {
+             "key": "vogon.agent.id",
+             "value": {
+              "stringValue": "maya"
+             }
+            },
+            {
+             "key": "vogon.call.id",
+             "value": {
+              "stringValue": "call-7"
+             }
+            }
+           ],
+           "startTimeUnixNano": "1764590000123000000",
+           "timeUnixNano": "1764590000123000000",
+           "count": "1",
+           "sum": 1.84,
+           "min": 1.84,
+           "max": 1.84,
+           "explicitBounds": [
+            0.005,
+            0.01,
+            0.025,
+            0.05,
+            0.075,
+            0.1,
+            0.25,
+            0.5,
+            0.75,
+            1.0,
+            2.5,
+            5.0,
+            7.5,
+            10.0
+           ],
+           "bucketCounts": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "1",
+            "0",
+            "0",
+            "0",
+            "0"
+           ]
+          },
+          {
+           "attributes": [
+            {
+             "key": "vogon.workflow.id",
+             "value": {
+              "stringValue": "acme/collections"
+             }
+            },
+            {
+             "key": "vogon.agent.id",
+             "value": {
+              "stringValue": "unknown"
+             }
+            },
+            {
+             "key": "vogon.call.id",
+             "value": {
+              "stringValue": "call-7"
+             }
+            }
+           ],
+           "startTimeUnixNano": "1764590002000000000",
+           "timeUnixNano": "1764590002000000000",
+           "count": "1",
+           "sum": 12.0005,
+           "min": 12.0005,
+           "max": 12.0005,
+           "explicitBounds": [
+            0.005,
+            0.01,
+            0.025,
+            0.05,
+            0.075,
+            0.1,
+            0.25,
+            0.5,
+            0.75,
+            1.0,
+            2.5,
+            5.0,
+            7.5,
+            10.0
+           ],
+           "bucketCounts": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "1"
+           ]
+          }
+         ],
+         "aggregationTemporality": 1
+        }
+       },
+       {
+        "name": "vogon.tts.first_chunk.duration",
+        "unit": "s",
+        "histogram": {
+         "dataPoints": [
+          {
+           "attributes": [
+            {
+             "key": "vogon.workflow.id",
+             "value": {
+              "stringValue": "acme/collections"
+             }
+            },
+            {
+             "key": "vogon.call.id",
+             "value": {
+              "stringValue": "call-7"
+             }
+            }
+           ],
+           "startTimeUnixNano": "1764590000456000000",
+           "timeUnixNano": "1764590000456000000",
+           "count": "1",
+           "sum": 0.09253,
+           "min": 0.09253,
+           "max": 0.09253,
+           "explicitBounds": [
+            0.005,
+            0.01,
+            0.025,
+            0.05,
+            0.075,
+            0.1,
+            0.25,
+            0.5,
+            0.75,
+            1.0,
+            2.5,
+            5.0,
+            7.5,
+            10.0
+           ],
+           "bucketCounts": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "1",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+           ]
+          }
+         ],
+         "aggregationTemporality": 1
+        }
+       },
+       {
+        "name": "vogon.front.first_chunk.duration",
+        "unit": "s",
+        "histogram": {
+         "dataPoints": [
+          {
+           "attributes": [
+            {
+             "key": "vogon.workflow.id",
+             "value": {
+              "stringValue": "acme/collections"
+             }
+            },
+            {
+             "key": "vogon.call.id",
+             "value": {
+              "stringValue": "call-7"
+             }
+            }
+           ],
+           "startTimeUnixNano": "1764590001789000000",
+           "timeUnixNano": "1764590001789000000",
+           "count": "1",
+           "sum": 0.31,
+           "min": 0.31,
+           "max": 0.31,
+           "explicitBounds": [
+            0.005,
+            0.01,
+            0.025,
+            0.05,
+            0.075,
+            0.1,
+            0.25,
+            0.5,
+            0.75,
+            1.0,
+            2.5,
+            5.0,
+            7.5,
+            10.0
+           ],
+           "bucketCounts": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "1",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+           ]
+          }
+         ],
+         "aggregationTemporality": 1
+        }
+       },
+       {
+        "name": "gen_ai.client.token.usage",
+        "unit": "{token}",
+        "histogram": {
+         "dataPoints": [
+          {
+           "attributes": [
+            {
+             "key": "vogon.workflow.id",
+             "value": {
+              "stringValue": "acme"
+             }
+            },
+            {
+             "key": "gen_ai.token.type",
+             "value": {
+              "stringValue": "input"
+             }
+            },
+            {
+             "key": "vogon.call.id",
+             "value": {
+              "stringValue": "call-8"
+             }
+            },
+            {
+             "key": "vogon.llm.tag",
+             "value": {
+              "stringValue": "barge_judge"
+             }
+            }
+           ],
+           "startTimeUnixNano": "1764590003000000000",
+           "timeUnixNano": "1764590003000000000",
+           "count": "1",
+           "sum": 1400.0,
+           "min": 1400.0,
+           "max": 1400.0,
+           "explicitBounds": [],
+           "bucketCounts": [
+            "1"
+           ]
+          }
+         ],
+         "aggregationTemporality": 1
+        }
+       },
+       {
+        "name": "vogon.call.completed",
+        "unit": "{call}",
+        "sum": {
+         "dataPoints": [
+          {
+           "attributes": [
+            {
+             "key": "vogon.workflow.id",
+             "value": {
+              "stringValue": "acme"
+             }
+            },
+            {
+             "key": "vogon.call.id",
+             "value": {
+              "stringValue": "call-8"
+             }
+            },
+            {
+             "key": "vogon.call.end_reason",
+             "value": {
+              "stringValue": "hangup"
+             }
+            }
+           ],
+           "startTimeUnixNano": "1764590004000000000",
+           "timeUnixNano": "1764590004000000000",
+           "asDouble": 1.0
+          }
+         ],
+         "aggregationTemporality": 1,
+         "isMonotonic": true
+        }
+       },
+       {
+        "name": "vogon.a_metric_not_in_the_table",
+        "unit": "1",
+        "gauge": {
+         "dataPoints": [
+          {
+           "attributes": [
+            {
+             "key": "vogon.workflow.id",
+             "value": {
+              "stringValue": "acme"
+             }
+            },
+            {
+             "key": "vogon.call.id",
+             "value": {
+              "stringValue": "call-8"
+             }
+            }
+           ],
+           "startTimeUnixNano": "1764590005000000000",
+           "timeUnixNano": "1764590005000000000",
+           "asDouble": 7.0
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "hours": [
+  {
+   "ts_ms": 0,
+   "hour": "1970-01-01-00"
+  },
+  {
+   "ts_ms": 1764590000123,
+   "hour": "2025-12-01-11"
+  },
+  {
+   "ts_ms": 1764590399999,
+   "hour": "2025-12-01-11"
+  },
+  {
+   "ts_ms": 1764590400000,
+   "hour": "2025-12-01-12"
+  },
+  {
+   "ts_ms": 951782400250,
+   "hour": "2000-02-29-00"
+  },
+  {
+   "ts_ms": 4102444799999,
+   "hour": "2099-12-31-23"
+  }
+ ]
+}

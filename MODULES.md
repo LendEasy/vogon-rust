@@ -393,6 +393,12 @@ Dockerfile and `.github/workflows`. See [operations](OPERATIONS.md) and the
   (`crates/metering`): quantities only, in the same CloudEvents format, priced after the call by
   the application's billing worker; Python parity cases for every event, and per-site tests
   (speech, media stream, model calls, Twilio legs, transfer renders).
+- [x] Write the call's latency figures to the metrics files the application's dashboard reads
+  (`crates/metrics`): the caller's wait, a reply's first TTS audio and a front line's first
+  audio, as OTLP/JSON under `metrics_namespace`, partitioned as the Python sink does; Python
+  parity cases for the encoding and the hour partition. Not yet ported: the gateway's own model
+  calls' latency/token metrics and `barge_in_event` (the dashboard does not read them).
+- [ ] Port the gateway's own model-call and decision metrics (`vogon/gateway/metrics/decisions.py`).
 - [ ] Rerun repaired workflows on hosted CI after publication.
 - [ ] Bound provider buffering and concurrent recording finalization; establish
   production resource/admission limits with load and long-duration evidence.

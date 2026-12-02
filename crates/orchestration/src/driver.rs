@@ -43,6 +43,8 @@ pub struct Config {
     pub terminal_playout_timeout: Duration,
     pub front_timing: Timing,
     pub seed: u64,
+    /// The call's latency figures (the caller's wait, first TTS audio), when the host writes them.
+    pub metrics: Option<vogon_metrics::CallMetrics>,
 }
 impl Config {
     /// Standard limits; a service may tighten them for its admission budget.
@@ -59,6 +61,7 @@ impl Config {
             terminal_playout_timeout: Duration::from_secs(8),
             front_timing: Timing::default(),
             seed: 1,
+            metrics: None,
         }
     }
 }
@@ -87,6 +90,10 @@ struct Shared {
     speculative: AtomicU64,
     escalating: AtomicBool,
     clock: Clock,
+    /// When the caller stopped speaking (the clock's seconds; 0 when no reply is owed one): the
+    /// response latency's start, as the Python gateway anchors it (handler.py `_metric_anchor`).
+    anchor: Mutex<f64>,
+    metrics: Option<vogon_metrics::CallMetrics>,
 }
 impl Shared {
     fn fact(&self, value: Value) {
@@ -94,6 +101,45 @@ impl Shared {
     }
     fn take_facts(&self) -> Vec<Value> {
         std::mem::take(&mut *self.facts.lock().unwrap())
+    }
+    /// The response latency's start: an eager utterance's moment, else the final's when no eager
+    /// set one (the caller's end of speech; an absorbed utterance counts by its phase).
+    fn note_utterance(&self, event: &Value) {
+        let phase = match (event["kind"].as_str(), event["phase"].as_str()) {
+            (Some("utterance_eager"), _) | (Some("utterance_absorbed"), Some("eager")) => "eager",
+            (Some("utterance_final"), _) | (Some("utterance_absorbed"), Some("final")) => "final",
+            _ => return,
+        };
+        let at = event["at"].as_f64().unwrap_or(0.0);
+        let mut anchor = self.anchor.lock().unwrap();
+        if phase == "eager" {
+            if at > 0.0 {
+                *anchor = at;
+            }
+        } else if *anchor <= 0.0 {
+            *anchor = if at > 0.0 { at } else { self.clock.now() };
+        }
+    }
+    /// A delivery's figures: a front line's first audio, or a reply's first audio and the
+    /// caller's wait (anchor -> first audio out), after which the wait is owed to the next reply.
+    fn note_delivery(&self, report: &DeliveryReport, agent_id: &str, front: bool) {
+        let Some(metrics) = &self.metrics else { return };
+        if front {
+            if let Some(ms) = report.first_chunk_ms {
+                metrics.front_first_chunk(ms);
+            }
+            return;
+        }
+        if let Some(ms) = report.first_chunk_ms {
+            metrics.tts_first_chunk(ms);
+        }
+        let mut anchor = self.anchor.lock().unwrap();
+        if let Some(first) = report.first_chunk_t
+            && *anchor > 0.0
+        {
+            metrics.response_latency(agent_id, (first - *anchor) * 1000.0);
+            *anchor = 0.0;
+        }
     }
 }
 struct Task<T>(JoinHandle<T>);
@@ -136,6 +182,8 @@ impl Driver {
             speculative: AtomicU64::new(0),
             escalating: AtomicBool::new(false),
             clock: self.clock.clone(),
+            anchor: Mutex::new(0.0),
+            metrics: self.config.metrics.clone(),
         });
         let opened = async {
             self.hooks.configure(start.call_config.clone()).await?;
@@ -245,6 +293,7 @@ impl Driver {
                             if *shared.revision.borrow()!=inbox.revision {shared.revision.send_replace(inbox.revision);}
                             shared.machine.store(inbox.machine,Ordering::Release);
                             if is_fact(&event){shared.fact(event.clone());}
+                            shared.note_utterance(&event);
                             if let Some(source)=&opened.source{match event["kind"].as_str(){Some("utterance_eager")=>source.prime(event["text"].as_str().unwrap_or("")).await,Some("utterance_final")=>{source.note_borrower(event["text"].as_str().unwrap_or("")).await;source.prime(event["text"].as_str().unwrap_or("")).await;},Some("utterance_resumed")=>source.cancel().await,_=>{}}}
                         }
                         report.queue_high_water=report.queue_high_water.max(inbox.queue.len());
@@ -676,6 +725,7 @@ async fn deliver(
         fact["origin"] = json!("front");
     }
     shared.fact(fact);
+    shared.note_delivery(&dr, &command.agent_id, front);
     guard.armed = false;
     if !front && let Some(source) = source {
         source

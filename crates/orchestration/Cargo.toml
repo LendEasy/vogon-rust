@@ -21,6 +21,7 @@ vogon-playback = { path = "../playback" }
 vogon-transport = { path = "../transport" }
 vogon-speech-providers = { path = "../speech-providers" }
 vogon-metering = { path = "../metering" }
+vogon-metrics = { path = "../metrics" }
 
 [dev-dependencies]
 futures-util = { version = "0.3", features = ["sink"] }
