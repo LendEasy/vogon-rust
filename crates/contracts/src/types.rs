@@ -76,6 +76,32 @@ fn default_linedetection_ask_window_s() -> f64 { serde_json::from_str("2.0").exp
 fn default_linedetection_quiet_ms() -> i64 { serde_json::from_str("700").expect("generated default") }
 fn default_linedetection_cap_s() -> f64 { serde_json::from_str("8.0").expect("generated default") }
 
+/// Application-supplied front words and read policy for one call; the gateway lints, never authors.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FrontArtifact {
+    #[serde(default = "default_frontartifact_prompt")]
+    pub prompt: String,
+    #[serde(default = "default_frontartifact_beats")]
+    pub beats: serde_json::Value,
+    #[serde(default = "default_frontartifact_must_not_say")]
+    pub must_not_say: Vec<String>,
+    #[serde(default = "default_frontartifact_tiers")]
+    pub tiers: serde_json::Value,
+    #[serde(default = "default_frontartifact_move_criteria")]
+    pub move_criteria: serde_json::Value,
+    #[serde(default = "default_frontartifact_move_riders")]
+    pub move_riders: serde_json::Value,
+    #[serde(default = "default_frontartifact_move_question")]
+    pub move_question: String,
+}
+fn default_frontartifact_prompt() -> String { serde_json::from_str("\"\"").expect("generated default") }
+fn default_frontartifact_beats() -> serde_json::Value { serde_json::from_str("{}").expect("generated default") }
+fn default_frontartifact_must_not_say() -> Vec<String> { serde_json::from_str("[]").expect("generated default") }
+fn default_frontartifact_tiers() -> serde_json::Value { serde_json::from_str("{}").expect("generated default") }
+fn default_frontartifact_move_criteria() -> serde_json::Value { serde_json::from_str("{}").expect("generated default") }
+fn default_frontartifact_move_riders() -> serde_json::Value { serde_json::from_str("{}").expect("generated default") }
+fn default_frontartifact_move_question() -> String { serde_json::from_str("\"\"").expect("generated default") }
+
 /// Application-supplied per-call voice, timer, ambience and interaction policy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CallConfig {
@@ -106,6 +132,8 @@ pub struct CallConfig {
     pub recording: Option<RecordingPolicy>,
     #[serde(default = "default_callconfig_barge_policy")]
     pub barge_policy: Option<BargePolicy>,
+    #[serde(default = "default_callconfig_front")]
+    pub front: Option<FrontArtifact>,
     #[serde(default = "default_callconfig_trouble_farewell")]
     pub trouble_farewell: String,
 }
@@ -122,6 +150,7 @@ fn default_callconfig_line_detection() -> Option<LineDetection> { serde_json::fr
 fn default_callconfig_filler() -> Option<FillerPolicy> { serde_json::from_str("null").expect("generated default") }
 fn default_callconfig_recording() -> Option<RecordingPolicy> { serde_json::from_str("null").expect("generated default") }
 fn default_callconfig_barge_policy() -> Option<BargePolicy> { serde_json::from_str("null").expect("generated default") }
+fn default_callconfig_front() -> Option<FrontArtifact> { serde_json::from_str("null").expect("generated default") }
 fn default_callconfig_trouble_farewell() -> String { serde_json::from_str("\"\"").expect("generated default") }
 
 /// One telephone destination and its optional display label.
@@ -671,6 +700,7 @@ pub fn typed_roundtrip(name: &str, value: &serde_json::Value) -> Result<serde_js
         "RecordingPolicy" => crate::codec::to_wire(name, &crate::codec::from_wire::<RecordingPolicy>(name, value)?),
         "BargePolicy" => crate::codec::to_wire(name, &crate::codec::from_wire::<BargePolicy>(name, value)?),
         "LineDetection" => crate::codec::to_wire(name, &crate::codec::from_wire::<LineDetection>(name, value)?),
+        "FrontArtifact" => crate::codec::to_wire(name, &crate::codec::from_wire::<FrontArtifact>(name, value)?),
         "CallConfig" => crate::codec::to_wire(name, &crate::codec::from_wire::<CallConfig>(name, value)?),
         "EscalationTarget" => crate::codec::to_wire(name, &crate::codec::from_wire::<EscalationTarget>(name, value)?),
         "EscalationOrder" => crate::codec::to_wire(name, &crate::codec::from_wire::<EscalationOrder>(name, value)?),

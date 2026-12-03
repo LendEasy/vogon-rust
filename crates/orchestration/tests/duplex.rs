@@ -47,7 +47,6 @@ async fn launch(url: &str, id: &str, mode: Mode) -> Call {
         mode,
         speech: Some(speech),
         clients: Default::default(),
-        artifact: None,
         lender: String::new(),
         seed: 1,
         sink: tokio::sync::Mutex::new(Some(Box::new(Capture(frames.clone())))),

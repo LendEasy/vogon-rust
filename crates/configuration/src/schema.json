@@ -12,12 +12,6 @@
         "scalar": "str"
       }
     },
-    "max_call_duration_sec": {
-      "default": 600,
-      "hint": {
-        "scalar": "int"
-      }
-    },
     "public_base_url": {
       "default": "http://localhost:8001",
       "hint": {
@@ -422,12 +416,6 @@
     },
     "front_model_effort": {
       "default": "none",
-      "hint": {
-        "scalar": "str"
-      }
-    },
-    "front_config_path": {
-      "default": "",
       "hint": {
         "scalar": "str"
       }

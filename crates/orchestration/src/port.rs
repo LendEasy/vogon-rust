@@ -212,7 +212,6 @@ pub struct SessionFactory {
     pub mode: Mode,
     pub speech: Option<SpeechSettings>,
     pub clients: Clients,
-    pub artifact: Option<Artifact>,
     pub lender: String,
     pub seed: u64,
     pub sink: Mutex<Option<Box<dyn Sink>>>,
@@ -286,6 +285,35 @@ impl SessionFactory {
         clients
     }
 }
+/// The call's front artifact (`CallConfig.front`), linted as the words the gateway may say on its own:
+/// the application sends it per call and the gateway reads no file. None without one, or when it does not
+/// parse (reported); a pool that fails the guards is dropped and reported, the others stay.
+fn call_artifact(call: &CallConfig, settings: &Value) -> Option<Artifact> {
+    let front = call.front.as_ref()?;
+    let max_words = settings["front_max_words"].as_u64().unwrap_or(20) as usize;
+    match Artifact::from_value(&json!(front), max_words) {
+        Ok(artifact) => {
+            if !artifact.rejected.is_empty() {
+                vogon_observability::emit(
+                    vogon_observability::Level::Warn,
+                    "orchestration",
+                    "front_pools_rejected",
+                    json!({"pools": artifact.rejected}),
+                );
+            }
+            Some(artifact)
+        }
+        Err(error) => {
+            vogon_observability::emit(
+                vogon_observability::Level::Warn,
+                "orchestration",
+                "front_artifact_invalid",
+                json!({"code": error.code}),
+            );
+            None
+        }
+    }
+}
 impl Factory for SessionFactory {
     fn open(&self, call: CallConfig, clock: Clock) -> Future<'_, Opened> {
         boxed(async move {
@@ -331,7 +359,7 @@ impl Factory for SessionFactory {
                 clients
                     .source(
                         &self.settings,
-                        self.artifact.clone(),
+                        call_artifact(&call, &self.settings),
                         Identity {
                             agent: &call.persona_name,
                             lender: &self.lender,
@@ -395,7 +423,6 @@ mod metering_tests {
                 front: Some(judge("qwen-3.8-27b")),
                 judge: Some(judge("gpt-oss-120b")),
             },
-            artifact: None,
             lender: String::new(),
             seed: 1,
             sink: Mutex::new(None),
@@ -485,5 +512,51 @@ mod metering_tests {
         let clients = factory.metered_clients(&mut config);
         assert!(config.meter.is_none() && config.model_totals.is_empty());
         assert!(clients.judge.unwrap().usage.is_none() && clients.jev.unwrap().tracer.is_none());
+    }
+}
+
+#[cfg(test)]
+mod front_artifact_tests {
+    use super::*;
+
+    fn call(front: Value) -> CallConfig {
+        serde_json::from_value(json!({"persona_voice": "aura-2-thalia-en", "front": front}))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_call_without_a_front_artifact_has_none() {
+        let config: CallConfig =
+            serde_json::from_value(json!({"persona_voice": "aura-2-thalia-en"})).unwrap();
+        assert!(call_artifact(&config, &json!({})).is_none());
+    }
+
+    #[test]
+    fn the_calls_artifact_is_the_source_of_the_gateways_words() {
+        let artifact = call_artifact(
+            &call(json!({"must_not_say": ["payment"], "beats": {"hold": ["One moment."]},
+                         "tiers": {"lookup": ["Let me look into that for you."]}, "prompt": " You are {agent_name}. "})),
+            &json!({"front_max_words": 12}),
+        )
+        .expect("the call's artifact");
+        assert_eq!(artifact.beats["hold"], vec!["One moment."]);
+        assert_eq!(
+            artifact.tiers["lookup"],
+            vec!["Let me look into that for you."]
+        );
+        assert_eq!(artifact.prompt, "You are {agent_name}.");
+        assert!(artifact.rejected.is_empty());
+    }
+
+    #[test]
+    fn a_pool_that_fails_the_guards_is_dropped_and_the_others_stay() {
+        let artifact = call_artifact(
+            &call(json!({"must_not_say": ["payment"],
+                         "beats": {"hold": ["One moment."], "wait": ["Your payment is due."]}})),
+            &json!({}),
+        )
+        .expect("the call's artifact");
+        assert_eq!(artifact.beats.keys().collect::<Vec<_>>(), vec!["hold"]);
+        assert_eq!(artifact.rejected, vec!["beats:wait"]);
     }
 }

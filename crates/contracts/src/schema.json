@@ -141,6 +141,55 @@
     },
     "kind": null
   },
+  "FrontArtifact": {
+    "fields": {
+      "prompt": {
+        "hint": {
+          "scalar": "str"
+        },
+        "default": ""
+      },
+      "beats": {
+        "hint": {
+          "scalar": "any"
+        },
+        "default": {}
+      },
+      "must_not_say": {
+        "hint": {
+          "list": {
+            "scalar": "str"
+          }
+        },
+        "default": []
+      },
+      "tiers": {
+        "hint": {
+          "scalar": "any"
+        },
+        "default": {}
+      },
+      "move_criteria": {
+        "hint": {
+          "scalar": "dict"
+        },
+        "default": {}
+      },
+      "move_riders": {
+        "hint": {
+          "scalar": "dict"
+        },
+        "default": {}
+      },
+      "move_question": {
+        "hint": {
+          "scalar": "str"
+        },
+        "default": ""
+      }
+    },
+    "kind": null
+  },
   "CallConfig": {
     "fields": {
       "persona_voice": {
@@ -240,6 +289,14 @@
         "hint": {
           "optional": {
             "class": "BargePolicy"
+          }
+        },
+        "default": null
+      },
+      "front": {
+        "hint": {
+          "optional": {
+            "class": "FrontArtifact"
           }
         },
         "default": null

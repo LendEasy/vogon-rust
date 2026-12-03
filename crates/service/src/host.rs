@@ -38,7 +38,6 @@ pub struct Service {
     pub store: SharedStore,
     pub http: reqwest::Client,
     pub clients: vogon_front::bootstrap::Clients,
-    pub artifact: Option<vogon_front::config::Artifact>,
     pub hooks: Arc<dyn Hooks>,
     pub transfers: Arc<vogon_escalation::Manager>,
     pub recordings: Arc<vogon_artifacts::store::Stores>,
@@ -66,37 +65,12 @@ impl Service {
         })
         .map_err(|_| Error::new("invalid_front_clients"))?
         .with_retry(config.retries.front.clone());
-        let path = config.settings["front_config_path"].as_str().unwrap_or("");
-        let artifact = if path.is_empty() {
-            None
-        } else {
-            vogon_front::config::Artifact::load(
-                std::path::Path::new(path),
-                config.settings["front_max_words"].as_u64().unwrap_or(20) as usize,
-            )
-            .map_err(|_| {
-                emit(
-                    Level::Warn,
-                    "service",
-                    "front_artifact_load_failed",
-                    json!({}),
-                )
-            })
-            .ok()
-        };
         if config.settings["front_model_enabled"] == true {
             // "turn": the turn service composes the line, so this process needs no model key and
             // no prompt, only the artifact's own short lines.
             let composed_here = config.settings["front_engine"] != "turn";
             let missing = if composed_here && clients.front.is_none() {
                 "cerebras_api_key_missing"
-            } else if path.is_empty() {
-                "front_config_path_unset"
-            } else if artifact
-                .as_ref()
-                .is_none_or(|a| composed_here && a.prompt.is_empty())
-            {
-                "front_config_unusable"
             } else if config.settings["front_engine"] == "jev" && clients.jev.is_none() {
                 "open_router_api_key_missing"
             } else {
@@ -196,7 +170,6 @@ impl Service {
             store,
             http,
             clients,
-            artifact,
             hooks: Arc::new(NoHooks),
             transfers,
             meter,
@@ -539,7 +512,6 @@ impl Service {
             mode,
             speech,
             clients: self.clients.clone(),
-            artifact: self.artifact.clone(),
             lender: String::new(),
             seed: 1,
             sink: tokio::sync::Mutex::new(Some(Box::new(crate::recording::RecordingSink {

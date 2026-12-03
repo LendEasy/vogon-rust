@@ -182,8 +182,6 @@ def configurations(h):
             h.intentional_difference(f'auth/control_separator/U+{codepoint:04X}',
                 {'op':'auth','data':{'service_key':key}}, True,
                 lambda:config.GatewayConfig(_env_file=None, service_key=key).auth_enabled)
-        for path in ('','conf/front.yaml','../front.yaml','/tmp/../front.yaml','./a/../b','//tmp/front.yaml','///tmp/front.yaml'):
-            h.check(f'path/{path}', {'op':'path','path':path,'cwd':os.getcwd()}, lambda:GatewaySettings(_env_file=None, front_config_path=path).resolved_front_config_path())
 
 
 def build():

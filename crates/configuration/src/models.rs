@@ -7,7 +7,6 @@ use serde::{Serialize, Deserialize};
 pub struct GatewaySettings {
     pub storage_base_path: String,
     pub recordings_path: String,
-    pub max_call_duration_sec: i64,
     pub public_base_url: String,
     pub s3_enabled: bool,
     pub s3_bucket: String,
@@ -76,7 +75,6 @@ pub struct GatewaySettings {
     pub front_model_enabled: bool,
     pub front_model: String,
     pub front_model_effort: String,
-    pub front_config_path: String,
     pub front_beat_after_ms: i64,
     pub front_beat_after_empty_ms: i64,
     pub front_wait_again_after_ms: i64,

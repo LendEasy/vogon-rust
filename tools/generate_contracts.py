@@ -30,6 +30,7 @@ ROLES = {
     'RecordingPolicy': 'Per-call recording enablement and channel policy; does not own a recorder.',
     'BargePolicy': 'Caller interruption phrases and semantic-judge policy for floor decisions.',
     'LineDetection': 'Thresholds and timing policy for human versus machine line detection.',
+    'FrontArtifact': "Application-supplied front words and read policy for one call; the gateway lints, never authors.",
     'CallConfig': 'Application-supplied per-call voice, timer, ambience and interaction policy.',
     'EscalationTarget': 'One telephone destination and its optional display label.',
     'EscalationOrder': 'Requested transfer destinations, whisper, hold and fallback policy.',

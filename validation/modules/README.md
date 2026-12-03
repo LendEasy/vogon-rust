@@ -22,7 +22,7 @@ binary, and no wrappers are timed.
 Contract coverage includes all types, required/omitted fields, explicit nulls,
 defaults, unknown fields, tagged unions, nested structures, typed roundtrips,
 opaque payloads, clock rebasing and selected permissive scalar behavior.
-Configuration coverage includes all 114 fields, coercion and invalid-value
+Configuration coverage includes all 112 fields, coercion and invalid-value
 rejection, initializer/environment/dotenv precedence, typed defaults, tenant
 overlays, snapshots, auth enablement and path resolution. Error acceptance is
 compared; Pydantic error text is not reproduced.

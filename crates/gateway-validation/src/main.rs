@@ -111,7 +111,6 @@ fn execute(v: &Value) -> Result<Value, Error> {
         "tenant" => config::tenant_profile(v["tenant"].as_str().unwrap_or(""), object("shared"), object("overrides")),
         "snapshot" => config::resolve_call_snapshot(&v["profile"], &v["call"]),
         "auth" => Ok(json!(config::auth_enabled(&v["data"]))),
-        "path" => Ok(json!(config::resolved_front_config_path(v["path"].as_str().unwrap_or(""), std::path::Path::new(v["cwd"].as_str().unwrap_or("/"))))),
         "sentences" | "delivery" | "horizon" | "queue" | "sentence_stream" | "playout" => playback(v),
         _ => Err(Error::value_error("unknown operation")),
     }

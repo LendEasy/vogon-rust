@@ -1,6 +1,6 @@
 //! Deployment settings and tenant/call configuration, with no Python dependency.
 use serde_json::{json, Map, Value};
-use std::{path::{Component, Path, PathBuf}, sync::OnceLock};
+use std::{path::Path, sync::OnceLock};
 use vogon_contracts::codec::{normalize, Error};
 pub mod models;
 pub use models::{GatewaySettings, GatewayConfig, TenantProfile};
@@ -133,15 +133,3 @@ pub fn auth_enabled(config: &Value) -> bool {
     config["service_key"].as_str().is_some_and(|s| !s.trim().is_empty())
 }
 
-/// Resolve a front-model configuration path lexically against `cwd`.
-/// No filesystem lookup occurs; an empty path remains empty.
-pub fn resolved_front_config_path(path: &str, cwd: &Path) -> String {
-    if path.is_empty() { return String::new(); }
-    let path = if Path::new(path).is_absolute() { PathBuf::from(path) } else { cwd.join(path) };
-    let mut result = PathBuf::new();
-    for part in path.components() {
-        match part { Component::ParentDir => { result.pop(); }, Component::CurDir => {}, _ => result.push(part.as_os_str()) }
-    }
-    let result=result.to_string_lossy().into_owned();
-    if path.to_string_lossy().starts_with("//") && !path.to_string_lossy().starts_with("///") {format!("/{result}")} else {result}
-}

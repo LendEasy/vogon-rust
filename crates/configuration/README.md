@@ -22,8 +22,8 @@ and filler being enabled when either a call filler exists or the profile allows
 it. No defaults were retuned during the port.
 
 `read_overrides` uses built-ins for missing files and fails on an unreadable or
-malformed existing file. `resolved_front_config_path` resolves lexically without
-requiring the file to exist. Models/default metadata are regenerated with
+malformed existing file. The front artifact is not a setting: it arrives with
+each call on `CallConfig.front`. Models/default metadata are regenerated with
 `tools/generate_contracts.py`; role comments are maintained in that generator.
 The generated settings types contain plain credential strings, so their full
 Debug/serialized values must not be logged. `ApiKey` redaction belongs to the
