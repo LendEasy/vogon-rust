@@ -148,6 +148,7 @@ impl Inner {
         // would leave the line unspoken, which is worse than a slow one.
         let mut first_audio_by = (attempt == 0 && self.config.first_audio_ms > 0)
             .then(|| time::Instant::now() + Duration::from_millis(self.config.first_audio_ms));
+        self.report_echo(&response.audio_id).await?;
         // A clear may arrive while the initial Speak/Flush is being acknowledged.
         // Route that cancellation through normal delivery accounting as well.
         let setup: Result<()> = async {
@@ -172,6 +173,7 @@ impl Inner {
         }.await;
         let mut setup = Some(setup);
         let mut browser_pending = vec![];
+        let mut browser_sent = 0usize;
         let mut segment = 0;
         let mut buffered_chunks = 0;
         let result = loop {
@@ -217,8 +219,13 @@ impl Inner {
                             } else {
                                 browser_pending.extend_from_slice(&chunk.data);
                                 if browser_pending.len() >= 8192 {
-                                    self.send_browser(epoch, &response.audio_id, &browser_pending, &mut report).await?;
-                                    browser_pending.clear();
+                                    // Whole samples only: the widget cannot play half of one (its Int16Array
+                                    // throws on an odd buffer). An odd byte waits for the next chunk.
+                                    let whole = browser_pending.len() & !1;
+                                    self.pace_browser(&mut cancellation).await?;
+                                    self.send_browser(epoch, &response.audio_id, &browser_pending[..whole], &mut report).await?;
+                                    browser_sent += whole;
+                                    browser_pending.drain(..whole);
                                 }
                             }
                         }
@@ -234,9 +241,16 @@ impl Inner {
                                 plan.finish().map_err(Error::new)?;
                                 self.dispatch_plan(&mut plan, epoch, &sid, &mut cancellation, &mut report).await?;
                             } else {
-                                if !browser_pending.is_empty() {
-                                    self.send_browser(epoch, &response.audio_id, &browser_pending, &mut report).await?;
+                                // a lone trailing byte is half a sample: nothing to play
+                                let whole = browser_pending.len() & !1;
+                                if whole > 0 {
+                                    self.pace_browser(&mut cancellation).await?;
+                                    self.send_browser(epoch, &response.audio_id, &browser_pending[..whole], &mut report).await?;
+                                    browser_sent += whole;
                                 }
+                                let now = self.clock.now();
+                                let held = self.state.lock().await.browser.release_held(now);
+                                self.echo_reference(held.into_iter().collect()).await?;
                                 let end = json!({"type":"server.tts_stream_end","payload":{"audio_id":response.audio_id}});
                                 self.writer.send(Some(epoch), Frame::Json(end), Receipt::None).await?;
                             }
@@ -345,10 +359,28 @@ impl Inner {
                     .contains_key(&format!("tts_end_{}", response.audio_id));
             report.audio_ms = if phone {
                 Some(plan.chunks_sent as f64 * 20.0)
+            } else if state.mode == Mode::Browser {
+                // what had played: sent, minus a held first chunk and what was still queued at the stop
+                let now = self.clock.now();
+                let sent_ms = browser_sent as f64 / BROWSER_BYTES_PER_SEC * 1000.0;
+                if report.status == "truncated" {
+                    let held_ms = std::mem::take(&mut state.browser.held).len() as f64
+                        / BROWSER_BYTES_PER_SEC
+                        * 1000.0;
+                    let queued_ms = ((state.browser.until - now) * 1000.0).max(0.0);
+                    state.browser.until = state.browser.until.min(now);
+                    Some((sent_ms - held_ms - queued_ms).max(0.0))
+                } else {
+                    Some(sent_ms)
+                }
             } else {
                 None
             };
             state.collect();
+        }
+        if !phone && report.status == "truncated" {
+            // the widget dropped what it had queued on server.tts_interrupted: never played, not echo
+            self.discard_echo(self.clock.now()).await?;
         }
         if phone {
             report.chunks_sent = plan.chunks_sent;
@@ -372,7 +404,8 @@ impl Inner {
         cleanup.armed = false;
         Ok(Some(report))
     }
-    /// Acknowledgement follows real socket completion; failed sends never advance counters.
+    /// Acknowledgement follows real socket completion; failed sends never advance counters. The chunk is
+    /// accounted on the widget's playout clock as the widget plays it (engine::BrowserPlayout).
     async fn send_browser(
         &self,
         epoch: u64,
@@ -383,9 +416,24 @@ impl Inner {
         self.writer
             .send(Some(epoch), wire::browser_audio(id, bytes), Receipt::None)
             .await?;
+        let first = report.chunks_sent == 0;
         report.chunks_sent += 1;
         report.first_chunk_t.get_or_insert(self.clock.now());
-        Ok(())
+        let now = self.clock.now();
+        let played = self.state.lock().await.browser.sent(bytes, first, now);
+        self.echo_reference(played).await
+    }
+    /// Hold the next chunk until the widget is at most one lead ahead (as Twilio's buffer is), so
+    /// the playout window is what the browser is really playing; a cancellation interrupts the wait.
+    async fn pace_browser(&self, cancellation: &mut watch::Receiver<u64>) -> Result<()> {
+        loop {
+            let ahead = self.state.lock().await.browser.until - self.clock.now();
+            let wait = ahead - self.config.lead_ms / 1000.0;
+            if wait <= 0.0 {
+                return Ok(());
+            }
+            tokio::select! {biased;_=cancellation.changed()=>return Err(Error::new("playback_cancelled")),_=time::sleep(Duration::from_secs_f64(wait))=>{}}
+        }
     }
     /// Execute the existing sentence plan with cancellation interrupting pacing sleeps.
     async fn dispatch_plan(

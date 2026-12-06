@@ -163,7 +163,7 @@
       }
     },
     "deepgram_eot_timeout_ms": {
-      "default": 1000,
+      "default": 1400,
       "hint": {
         "scalar": "int"
       }
@@ -220,6 +220,12 @@
       "default": 500,
       "hint": {
         "scalar": "int"
+      }
+    },
+    "widget_echo_cancel": {
+      "default": true,
+      "hint": {
+        "scalar": "bool"
       }
     },
     "tts_first_audio_timeout_ms": {

@@ -27,6 +27,57 @@ struct PendingFinal {
     at: f64,
     generation: u64,
 }
+/// The widget's playout, full duplex (the Python gateway's voice_transport.py, 2026-12-05). The agent's
+/// audio is paced to real time, so this side knows what the browser is playing: the window lasts until
+/// the last audio sent has played, or the widget says it finished (`client.playback_ended`) or stopped
+/// (`client.playback_stopped`). A barge-in anywhere in it stops the line; in the lead-sized tail after
+/// the stream ended it is a `drain_cleared` fact.
+#[derive(Default)]
+pub struct BrowserPlayout {
+    /// Monotonic seconds when the last audio sent will have played.
+    pub until: f64,
+    /// The line being played.
+    pub audio_id: String,
+    /// The line's first chunk, sent but not yet playing: the widget starts a line only once it holds two
+    /// chunks or the stream has ended.
+    pub held: Vec<u8>,
+}
+/// Audio accounted on the widget's playout clock: the PCM, when it starts playing and when it ends.
+pub type Played = (Vec<u8>, f64, f64);
+/// The agent's audio on the widget: 24 kHz 16-bit mono.
+pub const BROWSER_BYTES_PER_SEC: f64 = 48_000.0;
+impl BrowserPlayout {
+    /// The agent's audio is streaming or sent and not yet played.
+    pub fn playing(&self, streaming: bool, now: f64) -> bool {
+        streaming || now < self.until
+    }
+    /// Audio the widget starts playing now, or when what is queued ahead of it ends.
+    pub fn account(&mut self, pcm: Vec<u8>, now: f64) -> Played {
+        let start = self.until.max(now);
+        self.until = start + pcm.len() as f64 / BROWSER_BYTES_PER_SEC;
+        (pcm, start, self.until)
+    }
+    /// A sent chunk, played as the widget plays it: a line's first chunk waits for its second.
+    /// Returns what started playing (the held chunk, then this one), for the echo reference.
+    pub fn sent(&mut self, pcm: &[u8], first: bool, now: f64) -> Vec<Played> {
+        if first {
+            self.held = pcm.to_vec();
+            return vec![];
+        }
+        let mut played = vec![];
+        let held = std::mem::take(&mut self.held);
+        if !held.is_empty() {
+            played.push(self.account(held, now));
+        }
+        played.push(self.account(pcm.to_vec(), now));
+        played
+    }
+    /// The stream ended: the widget flushes its jitter buffer and plays a held first chunk now.
+    pub fn release_held(&mut self, now: f64) -> Option<Played> {
+        let held = std::mem::take(&mut self.held);
+        (!held.is_empty()).then(|| self.account(held, now))
+    }
+}
 /// Ordered host work. Effects are executed outside the state lock.
 pub enum Action {
     Floor(Effect),
@@ -52,6 +103,8 @@ pub struct Engine {
     pub typing_index: i64,
     /// Optional first-turn line detector; disabled on non-phone adapters.
     pub line: Option<vogon_front::line::Detector>,
+    /// The widget's playout window (browser mode only).
+    pub browser: BrowserPlayout,
     line_episode: Option<floor::Episode>,
     seq: u64,
     onset: f64,
@@ -88,6 +141,7 @@ impl Engine {
             typing_delay: 0.0,
             typing_index: 0,
             line: None,
+            browser: BrowserPlayout::default(),
             line_episode: None,
             seq: 0,
             onset: 0.0,
@@ -187,7 +241,7 @@ impl Engine {
                     self.onset = now;
                 }
                 if self.mode == Mode::Browser {
-                    if self.playing {
+                    if self.browser.playing(self.playing, now) {
                         self.actions.push(Action::Cancel);
                     }
                     self.actions.push(Action::Browser(json!({"type":"server.transcript_interim","payload":{"text":text,"confidence":confidence,"is_final":false}})));
@@ -386,6 +440,11 @@ impl Engine {
         self.typing_deadline = None;
         self.last_utterance = 0.0;
         if self.mode != Mode::Twilio {
+            if self.mode == Mode::Browser {
+                self.browser.audio_id = id.clone();
+                self.browser.held.clear();
+                self.browser.until = self.browser.until.max(now);
+            }
             self.playback.last_audio_id = id;
             self.playback.text = text;
             self.playback.started_at = now;
@@ -398,6 +457,13 @@ impl Engine {
             line.playout_start(now);
         }
         self.sync(now);
+    }
+    /// The widget's own account of its playback (`client.playback_ended` / `client.playback_stopped`):
+    /// the line it names is no longer playing.
+    pub fn browser_playback_report(&mut self, audio_id: &str, now: f64) {
+        if audio_id == self.browser.audio_id && !self.playing {
+            self.browser.until = self.browser.until.min(now);
+        }
     }
     /// A terminal echo is the phone's audible completion; sent bytes alone are not.
     pub fn mark(&mut self, name: &str, now: f64) {

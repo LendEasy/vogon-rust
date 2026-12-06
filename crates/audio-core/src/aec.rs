@@ -43,6 +43,23 @@ fn append(queue: &mut VecDeque<Vec<u8>>, frame: Vec<u8>, limit: usize) {
     queue.push_back(frame);
 }
 
+impl AecProcessor {
+    /// Discard queued references but keep the alignment found: a caller whose reference stays
+    /// continuous across playouts (browser_echo.rs) has nothing to re-anchor (Python's
+    /// `discard_reference(keep_alignment=True)`).
+    pub fn discard_reference_keeping_alignment(&mut self) {
+        self.reference.clear();
+    }
+    /// Reference frames queued and not yet paired with a near-end frame.
+    pub fn queued_references(&self) -> usize {
+        self.reference.len()
+    }
+    /// The delay estimate, in frames (diagnostics).
+    pub fn delay(&self) -> i64 {
+        self.delay
+    }
+}
+
 #[pymethods]
 impl AecProcessor {
     #[new]
@@ -121,6 +138,25 @@ impl AecProcessor {
     #[getter(_alignment_slip)]
     fn alignment_slip(&self) -> i64 {
         self.slip
+    }
+    /// The near-end PCM frames of the re-alignment window (the parity harness's `_realign_near`).
+    #[getter(_realign_near)]
+    fn realign_near<'py>(&self, py: Python<'py>) -> Vec<Bound<'py, PyBytes>> {
+        self.near_window
+            .iter()
+            .map(|frame| PyBytes::new(py, frame))
+            .collect()
+    }
+    /// One re-alignment trial (the parity harness's `_trial_cancellation_db`): dB a short fit removes
+    /// from `near` at `lag`, or None when there is nothing to fit.
+    #[pyo3(name = "_trial_cancellation_db")]
+    fn trial_cancellation_db(
+        &self,
+        py: Python<'_>,
+        near: Bound<'_, PyAny>,
+        lag: i64,
+    ) -> PyResult<Option<f64>> {
+        self.trial(py, &near, lag)
     }
     #[getter]
     fn realignments(&self) -> Vec<(usize, i64, f64, f64)> {
@@ -257,6 +293,10 @@ impl AecProcessor {
             return Ok(None);
         };
         if dot(&reference, &reference)? < 1.0 {
+            return Ok(None);
+        }
+        if dot(near, near)? < 1.0 {
+            // a window of digital silence (mu-law 0xFF, a muted mic): nothing to fit, log10(0)
             return Ok(None);
         }
         let np = self.libs.numpy.bind(py);

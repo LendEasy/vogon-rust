@@ -298,28 +298,32 @@ impl BrowserFramer {
             pending: Vec::new(),
         }
     }
-    /// Append PCM and emit the complete accumulation once the merge threshold is reached.
+    /// Append PCM and emit the accumulation's whole samples once the merge threshold is reached;
+    /// an odd byte stays pending for the next chunk.
     pub fn push<'py>(
         &mut self,
         py: Python<'py>,
         chunk: &[u8],
     ) -> PyResult<Option<Bound<'py, PyBytes>>> {
         self.pending.extend_from_slice(chunk);
-        if self.pending.len() >= 8192 {
-            self.flush_tail(py)
-        } else {
-            Ok(None)
-        }
-    }
-    /// Emit remaining PCM, including its ID header, or None when the buffer is empty.
-    pub fn flush_tail<'py>(&mut self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyBytes>>> {
-        if self.pending.is_empty() {
+        if self.pending.len() < 8192 {
             return Ok(None);
         }
-        // Browser transport emits the whole accumulation, including overshoot.
-        let packet = browser_packet(&self.audio_id, &self.pending)?;
-        self.pending.clear();
+        // Browser transport emits the whole accumulation, including overshoot, in whole samples.
+        let whole = self.pending.len() & !1;
+        let packet = browser_packet(&self.audio_id, &self.pending[..whole])?;
+        self.pending.drain(..whole);
         Ok(Some(PyBytes::new(py, &packet)))
+    }
+    /// Emit remaining whole samples, including the ID header, or None when there are none; a lone
+    /// trailing byte (half a sample) is dropped.
+    pub fn flush_tail<'py>(&mut self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyBytes>>> {
+        let whole = self.pending.len() & !1;
+        let packet = (whole > 0)
+            .then(|| browser_packet(&self.audio_id, &self.pending[..whole]))
+            .transpose()?;
+        self.pending.clear();
+        Ok(packet.map(|packet| PyBytes::new(py, &packet)))
     }
     /// Discard pending PCM without changing the audio ID.
     pub fn reset(&mut self) {

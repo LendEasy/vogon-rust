@@ -312,6 +312,79 @@ async fn heartbeat_phone_receipt_arms_silence_but_nested_reasoning_pause_blocks_
     tt.await.unwrap();
 }
 
+/// A speech service that answers Flush with chunks of these sizes, odd ones included.
+async fn sized_tts_server(listener: TcpListener, sizes: Vec<usize>) {
+    let mut socket = accept_async(listener.accept().await.unwrap().0)
+        .await
+        .unwrap();
+    while let Some(Ok(message)) = socket.next().await {
+        if let Message::Text(text) = message {
+            let v: Value = serde_json::from_str(&text).unwrap();
+            if v["type"] == "Flush" {
+                for size in &sizes {
+                    socket
+                        .send(Message::Binary(vec![9; *size].into()))
+                        .await
+                        .unwrap();
+                }
+                socket
+                    .send(Message::Text(json!({"type":"Flushed"}).to_string().into()))
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn browser_frames_carry_whole_samples_only() {
+    // The widget cannot play half a sample (its Int16Array throws on an odd buffer): an odd byte waits
+    // for the next chunk, and a lone trailing byte is dropped. 8191+1 -> 8192; 8193 -> 8192, one waits;
+    // that byte + 3 -> 4 at the end.
+    let (sl, su) = listen().await;
+    let (tl, tu) = listen().await;
+    let st = tokio::spawn(stt_server(sl, false));
+    let tt = tokio::spawn(sized_tts_server(tl, vec![8191, 1, 8193, 3, 1]));
+    let frames = Arc::new(Mutex::new(vec![]));
+    let (mut call, _) = Session::connect(
+        Config {
+            mode: Mode::Browser,
+            ..Default::default()
+        },
+        &settings(),
+        Box::new(Capture(frames.clone())),
+        Clock::default(),
+        &su,
+        &tu,
+    )
+    .await
+    .unwrap();
+    let report = call
+        .send_response(Response {
+            text: "Hello".into(),
+            audio_id: "a".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.status, "complete");
+    assert_eq!(report.chunks_sent, 3);
+    let out = frames.lock().await;
+    let audio: Vec<&Frame> = out
+        .iter()
+        .filter(|f| !matches!(f, Frame::Json(_)))
+        .collect();
+    assert_eq!(audio.len(), 3);
+    assert_eq!(audio[0], &wire::browser_audio("a", &vec![9; 8192]));
+    assert_eq!(audio[1], &wire::browser_audio("a", &vec![9; 8192]));
+    assert_eq!(audio[2], &wire::browser_audio("a", &[9; 4]));
+    drop(out);
+    call.close().await.unwrap();
+    st.await.unwrap();
+    tt.await.unwrap();
+}
+
 #[tokio::test]
 async fn browser_merges_audio_and_uses_utf8_header() {
     let (sl, su) = listen().await;

@@ -23,12 +23,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: LendEasy/vogon
-          ref: 5f05131f5926718a9b923e607b81f959973dff91
+          ref: a12df9aeee3922087a10b354c1e2c457aab2b172
           path: voice-gateway
       - uses: actions/checkout@v4
         with:
           repository: LendEasy/vogon-contract
-          ref: a4a9f31dac05d0402e578999aa47a8ce6f735347
+          ref: 607bc0d0f8c7fac1da9981522bb96dabd159fad3
           path: vogon-contract
       - uses: actions/checkout@v4
         with:

@@ -9,6 +9,7 @@ use std::{
 };
 use vogon_audio_core::{
     aec::AecProcessor,
+    browser_echo::BrowserEcho,
     formats::{AudioOps, PhoneFramer, Vad},
     mixer::AmbienceMixer,
     sources,
@@ -30,6 +31,8 @@ pub struct Config {
     pub enable_typing: bool,
     pub enable_oneshots: bool,
     pub mixer_config: Option<vogon_audio_core::mixer::AmbienceConfig>,
+    /// A browser call's server-side echo canceller (browser_echo.rs): the Browser* commands.
+    pub browser_echo: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -45,6 +48,7 @@ impl Default for Config {
             enable_typing: true,
             enable_oneshots: true,
             mixer_config: None,
+            browser_echo: false,
         }
     }
 }
@@ -55,17 +59,11 @@ impl Default for Config {
 /// Generating output does not feed AEC; a successful transport send submits Reference.
 pub enum Command {
     /// Enqueue dispatched mu-law bytes for AEC; never submit speculative output.
-    Reference {
-        data: Vec<u8>,
-    },
+    Reference { data: Vec<u8> },
     /// Process mu-law through optional AEC; return cleaned bytes, RMS and VAD.
-    Inbound {
-        data: Vec<u8>,
-    },
+    Inbound { data: Vec<u8> },
     /// Convert provider bytes to complete phone frames, optionally mixed with ambience.
-    Tts {
-        data: Vec<u8>,
-    },
+    Tts { data: Vec<u8> },
     /// Return the short phone tail without padding/mixing or resampler reset.
     Flush,
     /// Reset framing/resampling for a new utterance, retaining outstanding AEC references.
@@ -73,19 +71,13 @@ pub enum Command {
     /// Reset output and discard AEC references after caller-buffer clear succeeds.
     Clear,
     /// Set the room-tone ducking target; gain changes advance during rendering.
-    Speaking {
-        value: bool,
-    },
+    Speaking { value: bool },
     /// Restart a cyclically selected typing clip, if the layer exists.
-    StartTyping {
-        index: i64,
-    },
+    StartTyping { index: i64 },
     /// Start the typing fade-out without blocking until the fade completes.
     StopTyping,
     /// Start a selected one-shot only if no one-shot is active.
-    Oneshot {
-        index: i64,
-    },
+    Oneshot { index: i64 },
     /// Read AEC/mixer diagnostics and pending frame bytes without rendering audio.
     Snapshot,
     /// Apply phone overlap/AEC/gate policy at monotonic now seconds.
@@ -97,17 +89,23 @@ pub enum Command {
         active_audio: bool,
     },
     /// Measure PCM16 RMS; does not apply phone AEC or forward bytes to a provider.
-    PcmInput {
-        data: Vec<u8>,
-    },
+    PcmInput { data: Vec<u8> },
     /// Render 160 samples of gap ambience and encode mu-law; empty if no mixer exists.
     AmbienceFrame,
     /// Begin the gate's playback grace interval at monotonic now seconds.
-    GateStart {
-        now: f64,
-    },
+    GateStart { now: f64 },
     /// Reset per-episode gate state, if a gate is configured.
     GateReset,
+    /// A browser call: the agent's 24 kHz PCM16 as the widget plays it, from `start` to `end`
+    /// (monotonic seconds on the session clock), fed when it is accounted on the playout clock.
+    BrowserReference { data: Vec<u8>, start: f64, end: f64 },
+    /// A browser call: microphone 16 kHz PCM16 at `now`; returns `stt` (what speech-to-text gets:
+    /// cancelled inside the echo window, as sent outside it) and `echo` (the window was open).
+    BrowserInput { data: Vec<u8>, now: f64 },
+    /// A browser call: the widget discarded its queued audio (a barge-in) at `now`.
+    BrowserDiscard { now: f64 },
+    /// A browser call: the finished line's echo reduction (dB), reset for the next line.
+    BrowserReport,
 }
 
 #[derive(Debug, Serialize)]
@@ -122,6 +120,7 @@ type Work = (Command, mpsc::Sender<Result<Value>>);
 
 struct Session {
     aec: Option<AecProcessor>,
+    browser_echo: Option<BrowserEcho>,
     ops: AudioOps,
     vad: Vad,
     framer: PhoneFramer,
@@ -131,8 +130,13 @@ struct Session {
 impl Session {
     fn new(py: Python<'_>, cfg: &Config) -> PyResult<Self> {
         Ok(Self {
-            aec: if cfg.aec {
+            aec: if cfg.aec && !cfg.browser_echo {
                 Some(AecProcessor::new(py)?)
+            } else {
+                None
+            },
+            browser_echo: if cfg.browser_echo {
+                Some(BrowserEcho::new(py)?)
             } else {
                 None
             },
@@ -225,6 +229,31 @@ impl Session {
                     json!({"stt":clean,"raw_rms":raw_rms,"clean_rms":clean_rms,"verdict":verdict,
                     "threshold":self.gate.as_ref().map(|g|g.threshold())}),
                 );
+            }
+            Command::BrowserReference { data, start, end } => {
+                if let Some(echo) = &mut self.browser_echo {
+                    echo.reference(py, &data, start, end)?;
+                }
+            }
+            Command::BrowserInput { data, now } => {
+                return Ok(match &mut self.browser_echo {
+                    Some(echo) => {
+                        let open = echo.echo_possible(now);
+                        json!({"stt":echo.process(py, &data, now)?, "echo":open})
+                    }
+                    None => json!({"stt":data, "echo":false}),
+                });
+            }
+            Command::BrowserDiscard { now } => {
+                if let Some(echo) = &mut self.browser_echo {
+                    echo.discard(now);
+                }
+            }
+            Command::BrowserReport => {
+                return Ok(match &mut self.browser_echo {
+                    Some(echo) => echo.report_line(),
+                    None => Value::Null,
+                });
             }
             Command::Reference { data } => {
                 if let Some(aec) = &mut self.aec {

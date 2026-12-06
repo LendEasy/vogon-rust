@@ -2,6 +2,7 @@
 //! Rust owns stream state and directly calls SpeexDSP and WebRTC VAD.
 //! NumPy and audioop retain their CPython APIs.
 pub mod aec;
+pub mod browser_echo;
 pub mod formats;
 pub mod libraries;
 pub mod mixer;

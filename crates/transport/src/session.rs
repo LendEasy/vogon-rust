@@ -2,7 +2,7 @@
 //! independently. All policy transitions use Engine; socket writes use Writer.
 use crate::{
     audio::Audio,
-    engine::{Action, Engine, Mode, is_turn_audio},
+    engine::{Action, BROWSER_BYTES_PER_SEC, Engine, Mode, Played, is_turn_audio},
     wire::{self, Frame, Receipt, Sink, Writer, WriterTask},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -51,6 +51,9 @@ pub struct Config {
     pub policy: floor::Transport,
     /// Maximum sentence-stream buffering lead in milliseconds.
     pub lead_ms: f64,
+    /// A browser call cancels the agent's echo out of the microphone server-side
+    /// (vogon_audio_core::browser_echo; the gateway setting `widget_echo_cancel`).
+    pub browser_echo: bool,
     /// How long a line's first attempt waits for the speech service's first audio before the
     /// socket is replaced and the line spoken again; zero waits as long as it takes.
     pub first_audio_ms: u64,
@@ -88,6 +91,7 @@ impl Default for Config {
             floor: floor::Config::default(),
             policy: floor::Transport::default(),
             lead_ms: 500.0,
+            browser_echo: false,
             first_audio_ms: 800,
             typing_delay_ms: 0,
             live: None,
@@ -134,6 +138,8 @@ impl Config {
         cfg.lead_ms = settings["tts_buffer_lead_ms"]
             .as_f64()
             .ok_or_else(|| Error::new("invalid_transport_settings"))?;
+        cfg.browser_echo =
+            mode == Mode::Browser && settings["widget_echo_cancel"].as_bool().unwrap_or(true);
         cfg.first_audio_ms = settings["tts_first_audio_timeout_ms"]
             .as_u64()
             .ok_or_else(|| Error::new("invalid_transport_settings"))?;
@@ -301,6 +307,10 @@ struct Inner {
     clock: Clock,
     state: Arc<Mutex<Engine>>,
     audio: Option<Audio>,
+    /// A browser call's echo canceller (Config::browser_echo); None otherwise.
+    browser_echo: Option<Audio>,
+    /// The line whose echo window is being measured (logged when the next line starts).
+    echo_line: std::sync::Mutex<String>,
     writer: Writer,
     stt: Option<ListenerInput>,
     tts: Mutex<Option<TtsClient>>,
@@ -424,6 +434,22 @@ impl Session {
         } else {
             None
         };
+        // A browser call's echo canceller: its own worker, so no phone command (gate, typing, framing)
+        // ever reaches it. Ambience and the barge gate are the widget's, not this side's.
+        let browser_echo = if config.mode == Mode::Browser && config.browser_echo {
+            Some(
+                Audio::start(AudioConfig {
+                    aec: false,
+                    ambience: false,
+                    barge_gate: None,
+                    browser_echo: true,
+                    ..config.audio.clone()
+                })
+                .await?,
+            )
+        } else {
+            None
+        };
         let (mut stt, mut output, mut tts) = (None, None, None);
         let mut metered = Metered::new(None, String::new());
         if config.mode != Mode::Text {
@@ -506,6 +532,8 @@ impl Session {
             clock,
             state,
             audio,
+            browser_echo,
+            echo_line: std::sync::Mutex::new(String::new()),
             writer,
             stt: stt.as_ref().map(Listener::input),
             tts: Mutex::new(tts),
@@ -681,6 +709,18 @@ impl Session {
             match message["type"].as_str() {
                 Some("client.hangup") => return Ok(true),
                 Some("client.barge_in") if mode == Mode::Browser => inner.interrupt().await?,
+                // the widget's own account of its playback closes the playout window
+                Some("client.playback_ended" | "client.playback_stopped")
+                    if mode == Mode::Browser =>
+                {
+                    let audio_id = message["payload"]["audio_id"].as_str().unwrap_or("");
+                    let now = inner.clock.now();
+                    inner
+                        .state
+                        .lock()
+                        .await
+                        .browser_playback_report(audio_id, now);
+                }
                 Some("client.audio_end") => {
                     if let Some(stt) = &inner.stt {
                         stt.finish_utterance().await?;
@@ -767,6 +807,20 @@ impl Session {
             );
             inner.dispatch().await?;
             return Ok(());
+        } else if let Some(echo) = &inner.browser_echo {
+            // the agent's echo cancelled out of the microphone while it can be arriving
+            let value = echo
+                .call(Command::BrowserInput {
+                    data,
+                    now: inner.clock.now(),
+                })
+                .await?;
+            let bytes: Vec<u8> = serde_json::from_value(value["stt"].clone())
+                .map_err(|_| Error::new("invalid_audio_result"))?;
+            if bytes.is_empty() {
+                return Ok(());
+            }
+            bytes
         } else {
             data
         };
@@ -1024,6 +1078,49 @@ impl Inner {
         }
     }
 }
+impl Inner {
+    /// Audio the widget started playing, as the echo canceller's reference.
+    pub(super) async fn echo_reference(&self, played: Vec<Played>) -> Result<()> {
+        if let Some(echo) = &self.browser_echo {
+            for (data, start, end) in played {
+                echo.call(Command::BrowserReference { data, start, end })
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+    /// The widget threw its queued audio away (a barge-in): it leaves the reference too.
+    pub(super) async fn discard_echo(&self, now: f64) -> Result<()> {
+        if let Some(echo) = &self.browser_echo {
+            echo.call(Command::BrowserDiscard { now }).await?;
+        }
+        Ok(())
+    }
+    /// A new line starts: the previous line's echo window has closed, so log how much it removed.
+    pub(super) async fn report_echo(&self, next_line: &str) -> Result<()> {
+        let Some(echo) = &self.browser_echo else {
+            return Ok(());
+        };
+        let previous = std::mem::replace(
+            &mut *self
+                .echo_line
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()),
+            next_line.to_owned(),
+        );
+        let report = echo.call(Command::BrowserReport).await?;
+        if !previous.is_empty() {
+            vogon_observability::emit(
+                vogon_observability::Level::Info,
+                "transport",
+                "browser_echo",
+                json!({"audio_id": previous, "frames": report["frames"], "reduced_db": report["reduced_db"],
+                    "delay_frames": report["delay_frames"], "converged": report["converged"]}),
+            );
+        }
+        Ok(())
+    }
+}
 /// Release cancellation admission even when an interrupt future is dropped.
 struct CancelFlag<'a>(&'a AtomicBool);
 impl Drop for CancelFlag<'_> {
@@ -1194,17 +1291,35 @@ impl Inner {
     /// Serial cancellation prevents an old provider Clear from cancelling a new stream.
     async fn interrupt(&self) -> Result<()> {
         let _operation = self.cancel_operation.lock().await;
-        let (mode, sid, id, active) = {
+        let now = self.clock.now();
+        let (mode, sid, id, active, browser_tail) = {
             let state = self.state.lock().await;
+            let browser = state.mode == Mode::Browser;
             (
                 state.mode,
                 state.stream_sid.clone().unwrap_or_default(),
                 state.playback.last_audio_id.clone(),
-                state.playing || state.playback.draining(self.clock.now()),
+                state.playing
+                    || state.playback.draining(now)
+                    || (browser && state.browser.playing(false, now)),
+                browser && !state.playing && state.browser.playing(false, now),
             )
         };
         if !active {
             return Ok(());
+        }
+        if browser_tail {
+            // The stream has ended but its last lead is still playing in the widget: clear it (the widget
+            // stops on server.tts_interrupted) and report it after the fact, as the phone's drain-clear.
+            let result = self.writer.clear(wire::clear_frame(mode, &sid, &id)).await;
+            // a fact: it rides the next dispatch, sequenced before the barging caller's final
+            {
+                let mut state = self.state.lock().await;
+                state.browser.until = now;
+                state.emit(json!({"kind":"drain_cleared","audio_id":id,"at":now}));
+            }
+            self.discard_echo(now).await?;
+            return result;
         }
         self.cancel_pending.store(true, Ordering::SeqCst);
         let _pending = CancelFlag(&self.cancel_pending);
