@@ -14,6 +14,44 @@ TLS; use a corrected build when connecting to encrypted Redis endpoints.
 Cluster/serverless deployments additionally require the cluster fix and
 `REDIS_CLUSTER_MODE=true`; the TLS-only replacement is insufficient.
 
+## Local release script
+
+From the repository root:
+
+```bash
+./tools/release-al2023.sh
+```
+
+HEAD (the latest local commit) is the default, with a timestamped release name.
+Use `--ref COMMIT` to select another revision or `--name NAME` to choose a name.
+The script builds only the chosen committed snapshot: working-tree changes,
+untracked files and local dotenv files do not enter the binary build context.
+The current `deploy/al2023/install-release.sh` is added as release tooling after
+the binary build; its exact bytes and every packaged file are checksummed. It does
+not upload, publish or deploy. Docker must have enough free storage for the
+build; placing exports on another disk does not relocate Docker's build cache.
+
+Outputs are in `target/releases/<name>/`: `<name>.tar.gz`, its `.sha256` transfer
+checksum, verified loose files under `files/`, `build.log`, `verification.log`,
+and a `READY` marker written only on success. The archive contains
+`install-release.sh` and `RELEASE-INFO` alongside the binaries. It validates the source revision,
+binary checksums inside and outside the archive, and agreement between both
+copies. Existing release directories are never overwritten. Inspect the log
+and choose a new name for a retry after a failed build.
+
+Upload only the archive and its transfer checksum, then use the installation
+and rollback steps in [INSTALL.md](INSTALL.md), with a new versioned release
+directory and the existing `codelexin` service configuration. No remote build
+instance is needed. For the recording fix, deploy data-plane commit `2bbefd95`
+as well; the gateway change alone does not update the recording-player lookup.
+
+Offline script checks (fake Docker export; real Git, tar and SHA-256):
+
+```bash
+mkdir -p target
+python3 -m unittest discover -s tools/tests -p 'test_*release*.py' -v > target/release-script-tests.log 2>&1
+```
+
 ## Build on a development machine
 
 Run from the repository root with Docker/BuildKit. No EC2 build instance is needed.

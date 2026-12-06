@@ -11,6 +11,61 @@ local checks, then takes over the existing listener so proxy routes stay intact.
 If the current gateway has a different bind address/port, use those exact values
 for the final cutover, including `0.0.0.0` when a remote proxy/load balancer needs it.
 
+## Updating an existing Rust installation with the bundled installer
+
+Build locally with `./tools/release-al2023.sh` (latest local commit by default).
+Copy the generated `<release>.tar.gz` and `<release>.tar.gz.sha256` to EC2.
+The archive contains the prebuilt binaries and `install-release.sh`; EC2 does
+not need Rust or a build step. Existing `codelexin`, the Python virtualenv,
+`gateway.env`, writable recording storage and the systemd unit must be in place.
+
+On EC2, substitute the release name printed by the local script:
+
+```bash
+RELEASE=vogon-rust-REPLACE-WITH-GENERATED-NAME
+cd ~
+sha256sum -c "$RELEASE.tar.gz.sha256"
+mkdir "$RELEASE"
+tar --no-same-owner -xzf "$RELEASE.tar.gz" -C "$RELEASE"
+cd "$RELEASE"
+sudo bash install-release.sh
+```
+
+The default command only stages and checks the release. Root installs read-only
+release assets; the script uses `sudo -u codelexin` to check configuration access,
+resolve the runtime Python site-packages and run `vogon-gateway --check`.
+It preserves configuration, runtime dependencies and recording storage.
+
+Pause new calls and let active calls finish, then activate:
+
+```bash
+sudo bash install-release.sh --activate \
+  --health-url 'http://127.0.0.1:8010/ready?mode=twilio'
+sudo systemctl status vogon-rust.service --no-pager
+sudo journalctl -u vogon-rust.service -n 60 --no-pager
+```
+
+Use the actual configured port. Defaults are `/opt/vogon-rust`,
+`vogon-rust.service`, `/etc/vogon-rust/gateway.env` and health port 8010; override
+with `--root`, `--service`, `--env`, and `--health-url`. Activation requires the
+existing unit to run as `codelexin` via `/opt/vogon-rust/current/vogon-gateway`
+(or the selected root). The installer checks readiness and restores the previous
+symlink/service state if startup or readiness fails. An already-current release
+is left alone, including its rollback history. It does not verify live speech or
+S3 access: run a call and verify recording playback before resuming traffic.
+
+For a later manual rollback after draining calls:
+
+```bash
+PREVIOUS=$(sudo cat /opt/vogon-rust/previous-release.txt)
+sudo systemctl stop vogon-rust.service
+sudo ln -sfnT "$PREVIOUS" /opt/vogon-rust/current
+sudo systemctl start vogon-rust.service
+```
+
+The data-plane recording lookup fix must also be deployed separately. This
+installer updates only the Rust gateway, not the Python application.
+
 ## 1. Install runtime prerequisites (once)
 
 ```bash
