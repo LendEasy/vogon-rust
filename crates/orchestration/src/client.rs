@@ -187,6 +187,16 @@ impl HttpTurnClient {
                 {
                     return Err(Error::new("turn_service_unavailable"));
                 }
+                if r.status().is_client_error() {
+                    // a refusal: the turn service is up and says why the call cannot proceed
+                    let status = r.status().as_u16();
+                    let body = tokio::time::timeout(Duration::from_secs(2), r.bytes())
+                        .await
+                        .ok()
+                        .and_then(|bytes| bytes.ok())
+                        .unwrap_or_default();
+                    return Err(refusal(status, &body));
+                }
                 if !r.status().is_success() {
                     return Err(Error::new("turn_contract_http_error"));
                 }
@@ -225,6 +235,42 @@ impl HttpTurnClient {
         }
         unreachable!()
     }
+}
+/// A 4xx from the turn service as a refusal with its reason: FastAPI's `{"detail": {"code",
+/// "message"}}`, or `{"detail": "<text>"}`, or neither (then the status alone). The message is
+/// bounded; it is the turn service's own words, shown to the caller and logged by code.
+fn refusal(status: u16, body: &[u8]) -> Error {
+    let detail = serde_json::from_slice::<Value>(body)
+        .ok()
+        .map(|value| value["detail"].clone())
+        .unwrap_or(Value::Null);
+    let (code, message) = match &detail {
+        Value::Object(fields) => (
+            fields
+                .get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            fields
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+        ),
+        Value::String(text) => (String::new(), text.clone()),
+        _ => (String::new(), String::new()),
+    };
+    let code = if code.is_empty() {
+        format!("http_{status}")
+    } else {
+        code
+    };
+    let message = if message.is_empty() {
+        format!("the turn service refused the call (HTTP {status})")
+    } else {
+        message.chars().take(500).collect()
+    };
+    Error::refused(code, message)
 }
 impl TurnApi for HttpTurnClient {
     fn start(&self, r: StartCallRequest) -> Future<'_, StartCallResponse> {

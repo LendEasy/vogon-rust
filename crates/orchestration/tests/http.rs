@@ -72,7 +72,12 @@ async fn all_5xx_retry_identical_body_but_4xx_do_not() {
             assert_eq!(requests.len(), 2);
             assert_eq!(requests[0].1, requests[1].1);
         } else {
-            assert_eq!(r.unwrap_err().0, "turn_contract_http_error");
+            let error = r.unwrap_err();
+            assert_eq!(error.0, "turn_contract_http_error");
+            assert!(
+                !format!("{:?}", error.1).contains("not surfaced"),
+                "only `detail` is read"
+            );
             assert_eq!(requests.len(), 1);
         }
     }
@@ -286,4 +291,59 @@ async fn shared_pool_reuses_tcp_without_sharing_auth_clock_or_call_lock() {
     assert!(resumed.head.contains("call-a-secret"));
     resumed.reply.send(()).unwrap();
     second.await.unwrap().unwrap();
+}
+/// A 4xx is the turn service refusing the call for a reason it names (local stack 2026-12-05: an
+/// unpublished workflow, a call with no account). One request, never retried, the reason kept.
+#[tokio::test]
+async fn a_refused_start_carries_its_reason_and_is_not_retried() {
+    let detail = json!({"detail":{"code":"account_data_unusable","message":"the call's account is unusable"}});
+    let plain = json!({"detail":"workflow 'wf' is not published for owner 'o'"});
+    for (status, body, code, message) in [
+        (
+            409,
+            detail.to_string(),
+            "account_data_unusable",
+            "the call's account is unusable",
+        ),
+        (
+            400,
+            plain.to_string(),
+            "http_400",
+            "workflow 'wf' is not published for owner 'o'",
+        ),
+        (
+            404,
+            "not json".to_owned(),
+            "http_404",
+            "the turn service refused the call (HTTP 404)",
+        ),
+    ] {
+        let s = Server::start(vec![Reply {
+            status,
+            body,
+            delay: 0,
+            body_delay: 0,
+        }])
+        .await;
+        let error = client(&s)
+            .start(StartCallRequest {
+                call_id: "call".into(),
+                mode: "voice".into(),
+                resume: false,
+                payload: json!({}),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.0, "turn_contract_http_error");
+        let refusal = error.1.expect("the reason");
+        assert_eq!(
+            (refusal.code.as_str(), refusal.message.as_str()),
+            (code, message)
+        );
+        assert_eq!(
+            s.requests.lock().await.len(),
+            1,
+            "a refusal is not an outage: never retried"
+        );
+    }
 }

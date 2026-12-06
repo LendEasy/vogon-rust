@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 use vogon_clocks::Clock;
 use vogon_contracts::*;
 use vogon_orchestration::{
-    Error, Future, boxed,
+    Error, Future, Refusal, boxed,
     driver::{Config, Driver},
     port::{Factory, Hooks, Opened},
 };
@@ -219,4 +219,83 @@ async fn machine_quiet_command_can_take_floor_after_revision_changes() {
     let resumed = recv(&mut h.requests).await;
     resumed.reply.send(Ok(empty())).unwrap();
     assert_eq!(end(h).await.stale_responses, 0);
+}
+
+/// The turn service refused the start: the caller is told why through the factory's wire (never
+/// opened), the report names the code, and nothing that was never started is ended.
+struct RefusedApi;
+impl vogon_orchestration::client::TurnApi for RefusedApi {
+    fn start(&self, _: StartCallRequest) -> Future<'_, StartCallResponse> {
+        boxed(async {
+            Err(Error::refused(
+                "workflow_not_published".into(),
+                "No workflow 'wf'".into(),
+            ))
+        })
+    }
+    fn process(&self, _: ProcessEventsRequest) -> Future<'_, ProcessEventsResponse> {
+        boxed(async { Err(Error::new("unused")) })
+    }
+    fn end(&self, _: EndCallRequest) -> Future<'_, EndCallResponse> {
+        boxed(async { Err(Error::new("unused")) })
+    }
+}
+struct RefusingFactory(std::sync::Mutex<Vec<Refusal>>, AtomicU64);
+impl Factory for RefusingFactory {
+    fn open(&self, _: CallConfig, _: Clock) -> Future<'_, Opened> {
+        boxed(async {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            Err(Error::new("unused"))
+        })
+    }
+    fn refuse(&self, refusal: &Refusal) -> Future<'_, ()> {
+        self.0.lock().unwrap().push(refusal.clone());
+        boxed(async { Ok(()) })
+    }
+}
+#[tokio::test]
+async fn a_refused_start_tells_the_caller_why_and_opens_nothing() {
+    let (_input, rx) = mpsc::channel(1);
+    let factory = Arc::new(RefusingFactory(
+        std::sync::Mutex::new(vec![]),
+        AtomicU64::new(0),
+    ));
+    let hooks = Arc::new(Hook {
+        configured: AtomicU64::new(0),
+        finished: AtomicU64::new(0),
+        fail_config: false,
+        block_finish: false,
+    });
+    let report = Driver {
+        config: Config::new(StartCallRequest {
+            call_id: "refused".into(),
+            mode: "voice".into(),
+            resume: false,
+            payload: json!({}),
+        }),
+        api: Arc::new(RefusedApi),
+        factory: factory.clone(),
+        hooks: hooks.clone(),
+        clock: Clock::default(),
+    }
+    .run(rx)
+    .await;
+    assert_eq!(report.reason, "start_failed");
+    assert_eq!(
+        report.errors,
+        vec!["turn_contract_http_error:workflow_not_published".to_owned()]
+    );
+    assert_eq!(
+        *factory.0.lock().unwrap(),
+        vec![Refusal {
+            code: "workflow_not_published".into(),
+            message: "No workflow 'wf'".into()
+        }]
+    );
+    assert_eq!(
+        factory.1.load(Ordering::SeqCst),
+        0,
+        "nothing is built for a call that never started"
+    );
+    assert_eq!(hooks.configured.load(Ordering::SeqCst), 0);
 }

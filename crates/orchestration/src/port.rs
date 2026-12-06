@@ -68,6 +68,11 @@ pub struct Opened {
 pub trait Factory: Send + Sync + 'static {
     /// Build one call and optionally install a per-call front source.
     fn open(&self, config: CallConfig, clock: Clock) -> Future<'_, Opened>;
+    /// The turn service refused to start the call: tell the caller why, if the wire can say it.
+    /// Called instead of `open`; nothing was built.
+    fn refuse(&self, _refusal: &crate::Refusal) -> Future<'_, ()> {
+        boxed(async { Ok(()) })
+    }
 }
 /// Module 11/12 integration seams. Escalation yields a fact; artifact completion is awaited.
 pub trait Hooks: Send + Sync + 'static {
@@ -119,7 +124,7 @@ impl SessionPort {
     }
 }
 fn transport_error(e: vogon_speech_providers::Error) -> Error {
-    Error(e.code)
+    Error(e.code, None)
 }
 impl Port for SessionPort {
     fn input(&self, input: Input) -> Future<'_, bool> {
@@ -315,6 +320,22 @@ fn call_artifact(call: &CallConfig, settings: &Value) -> Option<Artifact> {
     }
 }
 impl Factory for SessionFactory {
+    /// The browser and text wires carry a fatal `server.error` with the refusal's code and message
+    /// (the Python gateway's handler, 2026-12-05); a phone caller has no such channel.
+    fn refuse(&self, refusal: &crate::Refusal) -> Future<'_, ()> {
+        let frame = json!({"type":"server.error","payload":{"code":refusal.code,"message":refusal.message,"fatal":true}});
+        boxed(async move {
+            if self.mode == Mode::Twilio {
+                return Ok(());
+            }
+            let Some(mut sink) = self.sink.lock().await.take() else {
+                return Ok(());
+            };
+            sink.send(vogon_transport::wire::Frame::Json(frame))
+                .await
+                .map_err(|_| Error::new("caller_send_failed"))
+        })
+    }
     fn open(&self, call: CallConfig, clock: Clock) -> Future<'_, Opened> {
         boxed(async move {
             let value = json!(call);
@@ -374,7 +395,7 @@ impl Factory for SessionFactory {
                         clock,
                         self.seed,
                     )
-                    .map_err(|e| Error(e.code))?
+                    .map_err(|e| Error(e.code, None))?
                     .map(Arc::new)
             };
             Ok(Opened {

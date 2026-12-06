@@ -12,7 +12,7 @@ use vogon_clocks::Clock;
 use vogon_contracts::*;
 use vogon_orchestration::{
     driver::{Config, Driver},
-    port::{Input, NoHooks, SessionFactory},
+    port::{Factory, Input, NoHooks, SessionFactory},
 };
 use vogon_transport::{
     engine::Mode,
@@ -217,4 +217,42 @@ async fn real_text_session_start_input_response_terminal_frame_and_close() {
             .any(|v| v["type"] == "server.message" && v["payload"]["text"] == "answer")
     );
     assert_eq!(values.last().unwrap()["type"], "server.call_ended");
+}
+
+/// A refused start reaches a browser or text caller as a fatal server.error with the turn service's
+/// code and message (the widget shows it instead of "Connecting to assistant"); a phone caller has no
+/// such channel and is sent nothing.
+#[tokio::test]
+async fn a_refusal_is_a_fatal_server_error_on_the_browser_wire_only() {
+    let refusal = vogon_orchestration::Refusal {
+        code: "account_data_unusable".into(),
+        message: "the call's account is unusable".into(),
+    };
+    for (mode, expected) in [(Mode::Browser, 1), (Mode::Text, 1), (Mode::Twilio, 0)] {
+        let frames = Arc::new(Mutex::new(vec![]));
+        let factory = SessionFactory {
+            settings: json!({}),
+            profile: json!({}),
+            mode,
+            speech: None,
+            clients: Default::default(),
+            lender: String::new(),
+            seed: 1,
+            sink: tokio::sync::Mutex::new(Some(Box::new(Capture(frames.clone())))),
+            initial_frame: None,
+            stt_endpoint: String::new(),
+            tts_endpoint: String::new(),
+            meter: None,
+        };
+        factory.refuse(&refusal).await.unwrap();
+        let frames = frames.lock().unwrap();
+        assert_eq!(frames.len(), expected);
+        if let Some(Frame::Json(frame)) = frames.first() {
+            assert_eq!(
+                frame,
+                &json!({"type":"server.error","payload":{"code":"account_data_unusable",
+                    "message":"the call's account is unusable","fatal":true}})
+            );
+        }
+    }
 }

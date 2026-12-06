@@ -167,7 +167,15 @@ impl Driver {
             Ok(v) => v,
             Err(e) => {
                 report.reason = "start_failed".into();
-                report.errors.push(e.0);
+                if let Some(refusal) = &e.1 {
+                    // a configuration fault the turn service named: the caller is told, not left waiting
+                    report.errors.push(format!("{}:{}", e.0, refusal.code));
+                    if let Err(error) = self.factory.refuse(refusal).await {
+                        report.errors.push(error.0);
+                    }
+                } else {
+                    report.errors.push(e.0);
+                }
                 return report;
             }
         };
@@ -509,7 +517,7 @@ impl Context {
             tokio::select! {biased;
                 _=revision.changed(),if hold_report.is_none()=>{
                     if supersedable { supersede(&self); }
-                    hold_report=Some(hold.end().await.map_err(|e|Error(e.code))?);
+                    hold_report=Some(hold.end().await.map_err(|e|Error(e.code, None))?);
                 },
                 result=&mut request=>break result,
             }
@@ -519,7 +527,7 @@ impl Context {
         }
         let held = match hold_report {
             Some(v) => v,
-            None => hold.end().await.map_err(|e| Error(e.code))?,
+            None => hold.end().await.map_err(|e| Error(e.code, None))?,
         };
         if let Some(source) = &self.source {
             // One line per wait: whether the front model spoke while the reply was pending, and why not.
