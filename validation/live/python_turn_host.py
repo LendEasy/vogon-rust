@@ -28,8 +28,9 @@ async def run(fixture):
 
     out = Path(fixture['out'])
     config = build_config()
+    workflow_id = fixture.get('workflow_id', 'collections_ladders')
     config['workflow_definition'] = json.loads(
-        (MONO / 'data-plane/app/workflows/definitions/collections_ladders.json').read_text()
+        (MONO / f'data-plane/app/workflows/definitions/{workflow_id}.json').read_text()
     )
     config['assistant']['persona_voice'] = 'aura-2-orion-en'
     config['assistant']['ambience'] = {'enabled': False}
@@ -58,7 +59,7 @@ async def run(fixture):
         async with original_lifespan(application):
             with SessionLocal() as db:
                 db.add(CallRecord(id=fixture['call_id'], session_token=fixture['session_token'],
-                                  owner_id='e2e-ladders', workflow_id='collections_ladders',
+                                  owner_id='e2e-ladders', workflow_id=workflow_id,
                                   state='connected', mode='twilio'))
                 db.commit()
             try:

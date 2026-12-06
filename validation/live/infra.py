@@ -187,6 +187,9 @@ class Proxy:
         self.tts_delay = 0.
         self.drop_next_tts = False
         self.delayed = set()
+        self.extra_stt_query = []      # experiment: (key, value) pairs appended to the STT connect query
+        self.stt_chunk_bytes = 0       # experiment: coalesce caller audio into chunks this size before Deepgram
+        self.drop_stt_keyterms = set() # experiment: keyterms (lower case) stripped from the gateway's STT query
 
     async def handle(self, request):
         kind = request.match_info['kind']
@@ -195,15 +198,23 @@ class Proxy:
         downstream = web.WebSocketResponse(autoping=True)
         await downstream.prepare(request)
         try:
-            remote = await self.client.ws_connect(upstream+'?'+request.query_string, headers={'Authorization':request.headers['Authorization']},autoping=True)
+            query = request.query_string
+            if kind == 'stt' and (self.extra_stt_query or self.drop_stt_keyterms):
+                from urllib.parse import urlencode
+                kept = [(k, v) for k, v in request.query.items()
+                        if not (k == 'keyterm' and v.lower() in self.drop_stt_keyterms)]
+                query = urlencode(kept + list(self.extra_stt_query))
+            remote = await self.client.ws_connect(upstream+'?'+query, headers={'Authorization':request.headers['Authorization']},autoping=True)
         except Exception as e:
             self.rows.append({'case':case,'kind':kind,'error':type(e).__name__,'status':getattr(e,'status',None)})
             await downstream.close(); return downstream
         sid = len(self.sockets)
-        self.rows.append({'at':time.monotonic(),'case':case,'socket':sid,'kind':kind,'connection_query':dict(request.query)})
+        self.rows.append({'at':time.monotonic(),'case':case,'socket':sid,'kind':kind,'connection_query':dict(request.query),
+                          'upstream_query':query})
         entry = {'id':sid,'case':case,'kind':kind,'remote':remote,'downstream':downstream,'active':True}
         received_audio = hashlib.sha256()
         self.sockets.append(entry)
+        pending_audio = bytearray()
         async def forward(source, target, direction):
             async for msg in source:
                 now = time.monotonic()
@@ -226,6 +237,14 @@ class Proxy:
                         self.drop_next_tts=False;row['fault']='provider_disconnect';await source.close();return
                     if kind=='tts' and direction=='receive' and self.tts_delay and sid not in self.delayed:
                         self.delayed.add(sid);row['fault']='delay_tts_audio';await asyncio.sleep(self.tts_delay)
+                    if kind=='stt' and direction=='send' and self.stt_chunk_bytes:
+                        pending_audio.extend(msg.data)
+                        if len(pending_audio) < self.stt_chunk_bytes:
+                            continue
+                        chunk=bytes(pending_audio);pending_audio.clear()
+                        self.rows.append({'at':time.monotonic(),'case':case,'socket':sid,'kind':kind,'direction':'upstream_chunk','bytes':len(chunk)})
+                        await target.send_bytes(chunk)
+                        continue
                     await target.send_bytes(msg.data)
                 elif msg.type in (WSMsgType.ERROR,WSMsgType.CLOSE,WSMsgType.CLOSED):
                     return

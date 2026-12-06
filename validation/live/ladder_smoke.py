@@ -92,6 +92,7 @@ class Smoke:
         (self.out / 'checkpoints').mkdir()
         self.env_path = Path(args.env).resolve()
         self.controlled_eot = args.controlled_eot
+        self.workflow_id = getattr(args, 'workflow', 'collections_ladders')
         self.cid = 'ladder-' + str(int(time.time()))
         self.callers, self.processes, self.logs = [], [], []
         self.segments, self.turns = [], []
@@ -163,7 +164,8 @@ class Smoke:
         self.local = f'http://127.0.0.1:{local_port}'
         token = self.cid + '-demo-config'
         fixture = {'env_path': str(self.env_path), 'out': str(self.out),
-                   'call_id': self.cid, 'session_token': token, 'turn_port': turn_port}
+                   'call_id': self.cid, 'session_token': token, 'turn_port': turn_port,
+                   'workflow_id': self.workflow_id}
         turn_fixture = self.out / 'python-fixture.json'
         turn_fixture.write_text(json.dumps(fixture, indent=2))
         storage = self.out / 'python-storage'
@@ -193,9 +195,9 @@ class Smoke:
                                'app_base_url': self.local + '/turn/v1',
                                'app_auth_token': 'ladder-smoke-pair',
                                'app_payload': {'owner_id': 'e2e-ladders',
-                                               'workflow_id': 'collections_ladders',
+                                               'workflow_id': self.workflow_id,
                                                'session_token': token},
-                               'route': 'collections_ladders'}]}
+                               'route': self.workflow_id}]}
         rust_fixture = self.out / 'rust-fixture.json'
         if self.controlled_eot:
             fixture['settings'].update(deepgram_phone_eager_eot_threshold=.3,
