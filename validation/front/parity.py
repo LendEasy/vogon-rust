@@ -75,7 +75,7 @@ def artifacts():
         for i in range(50):
             value={'prompt':'  You are {agent_name}.  ','beats':{k:RNG.sample(phrases,RNG.randrange(4)) for k in ['hold','wait']},'tiers':{k:RNG.sample(phrases,RNG.randrange(4)) for k in ['beat','lookup','repeat']},'must_not_say':['loan'],'move_criteria':{'ASSENT':'agree','REFUSAL':'decline'},'move_riders':{},'move_question':'  Which move?  '}
             path.write_text(json.dumps(value))
-            obj=source.FrontConfig.load(str(path))
+            obj=source.FrontConfig.from_artifact(json.loads(path.read_text()))   # the artifact as it arrives on CallConfig.front
             expected={k:getattr(obj,k) for k in ['prompt','beats','tiers','must_not_say','move_criteria','move_riders','move_question']}
             expected['rejected']=[f'{family}:{kind}' for family in ['beats','tiers'] for kind in sorted(value[family]) if kind not in expected[family]]
             check('artifact',{'op':'artifact','value':value},expected)
